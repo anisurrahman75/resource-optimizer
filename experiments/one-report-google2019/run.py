@@ -12,6 +12,7 @@ from functools import cache
 from math import log
 from hashlib import sha256
 import json
+import os
 from statistics import pstdev
 from pathlib import Path
 from types import MappingProxyType
@@ -563,6 +564,8 @@ def main(argv=None):
     manifest = json.loads(a.manifest.read_text()) if a.manifest and not local_cells else audited_counts
     a.out.mkdir(parents=True, exist_ok=True)
     scratch_root = Path(__file__).resolve().parents[2]/".state" if local_cells else a.out
+    # The row spool of a full cell needs about 120 GB, so it may live on another disk.
+    scratch_root = Path(os.environ.get("ONE_REPORT_SCRATCH") or scratch_root)
     scratch_root.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=scratch_root) as scratch:
         scratch = Path(scratch)
