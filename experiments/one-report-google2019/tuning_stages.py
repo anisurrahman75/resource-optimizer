@@ -129,6 +129,8 @@ def evaluate(root, stage, configs, args, source, code, mixed=False):
     paired = mixed or any(c.get("joint") for c in configs)
     signature = dict(stage=stage, configs=configs, resource=args.resource, split=args.split,
                      draws=args.draws, source=identity, code=code, paired=paired)
+    if primary[0] == "--local-extraction" and os.getenv("ONE_REPORT_SPOOL_CACHE"):
+        signature["input_mode"] = "spool-cache"
     key = sha256(canonical(signature).encode()).hexdigest()
     directory = root/stage/key
     directory.mkdir(parents=True, exist_ok=True)

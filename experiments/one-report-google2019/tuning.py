@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 
+from parallel_replay import Callback
 from local_rows import local_rows
 from resources import CPU, MEMORY, PROFILE, development_profiles
 from spool import Spool
@@ -141,6 +142,9 @@ def sweep(jobs,configs,profiles,counts,args,synthetic,fingerprint,local_cells,sc
     context = dict(resource=PROFILE.name,synthetic=synthetic,cells=cells,split=split,
                    input_sha256=fingerprint,draws=args.draws,code_sha256=code,
                    variants=dict(shorter=args.shorter,full_hours=args.full_hours,pdt=args.pdt))
+    use_cache = local_cells and os.getenv("ONE_REPORT_SPOOL_CACHE")
+    if use_cache:
+        context["input_mode"] = "spool-cache"
     if getattr(args, "tuning_stage", None):
         context["stage"] = args.tuning_stage
     groups = defaultdict(list)
@@ -156,6 +160,10 @@ def sweep(jobs,configs,profiles,counts,args,synthetic,fingerprint,local_cells,sc
         def bank(profile):
             key = profile.name,profile.observation
             sibling = (profile.name,"complete_peak" if profile.observation=="without_cache" else "without_cache")
+            if key not in banks and use_cache:
+                from spool_cache import open_cache
+                banks[key], hashes[key] = open_cache(snapshots, *key, split, mem_counts, scratch)
+                stack.enter_context(closing(banks[key].db))
             if key not in banks and profile.observation!="peak" and sibling in banks:
                 banks[key] = copy(banks[sibling])
                 banks[key].observation = profile.observation
@@ -181,7 +189,7 @@ def sweep(jobs,configs,profiles,counts,args,synthetic,fingerprint,local_cells,sc
         for base in ((CPU,MEMORY) if getattr(args, "paired_reference", False) or any(len(pair)==2 for pair in profiles) else (PROFILE,)):
             pop = FixedPopulation(base,bank(base),args.shorter,args.full_hours)
             pop.pooled = replay(bank(base),[base],fit,cells,int(split=="odd"),None,None,{},
-                args.pdt,args.shorter,args.full_hours,compact=True,fixed_score=pop.register)[0][0]
+                args.pdt,args.shorter,args.full_hours,compact=True,fixed_score=Callback(pop.reference_entry, pop.store_reference))[0][0]
             registered[base.name] = pop
         keys_fixed = sorted(set.intersection(*({k for k,(_,_,unknown) in pop.reference.items() if not unknown} for pop in registered.values())))
         fixed_set = set(keys_fixed)
@@ -245,13 +253,17 @@ def sweep(jobs,configs,profiles,counts,args,synthetic,fingerprint,local_cells,sc
                 arms = [p for i in batch for p in profiles[i]]
                 development = {}
                 trial = defaultdict(dict)
-                def collect(profile,cell,ident,job,rec):
+                def evaluate_fixed(profile,cell,ident,job,rec):
                     entry = registered[profile.name].evaluate(cell,ident,rec,profile.observation)
+                    return id(profile), (cell, ident), entry
+                def collect(item):
+                    profile_id, key, entry = item
                     if entry:
-                        trial[id(profile)][cell,ident] = entry
+                        trial[profile_id][key] = entry
+                callback = Callback(evaluate_fixed, collect, [pop.bank for pop in registered.values()])
                 results = replay(bank(arms[0]),arms,fit,cells,int(split=="odd"),None,None,development,
                     args.pdt,args.shorter,args.full_hours,compact=True,
-                    memory_jobs=bank(arms[1]) if size==2 else None,fixed_score=collect)
+                    memory_jobs=bank(arms[1]) if size==2 else None,fixed_score=callback)
                 evaluated = [{(c,i):r for t,c,i,r in records if t==3} for _,records,_ in results]
                 for offset,i in enumerate(batch):
                     pair = profiles[i]

@@ -56,8 +56,15 @@ class FixedPopulation:
         self.pooled = None
 
     def register(self,profile,cell,ident,job,rec):
+        self.store_reference(self.reference_entry(profile, cell, ident, job, rec))
+
+    def store_reference(self, item):
+        key, entry = item
+        self.reference[key] = entry
+
+    def reference_entry(self,profile,cell,ident,job,rec):
         original,unknown = original_request(job,rec.actual)
-        self.reference[cell,ident] = rec.result["P"],original,unknown
+        return (cell, ident), (rec.result["P"],original,unknown)
 
     def evaluate(self,cell,ident,rec,observation):
         if (cell,ident) not in self.reference:

@@ -124,7 +124,7 @@ def writejson(path,obj):
     path.write_text(json.dumps(obj,indent=2,sort_keys=True,default=float)+"\n")
 
 
-def report(out,p,records,cover,draws,synth,fingerprint,phase,archived=False, development=None, variants=None, input_audit=None, journals=None):
+def report(out,p,records,cover,draws,synth,fingerprint,phase,archived=False, development=None, variants=None, input_audit=None, journals=None, input_mode=None):
     data=[(c,i,r) for t,c,i,r in records if t==3]
     cells = {c for c,i,r in data}
     if not data or (phase=="confirm" and cells!=set("defgh")):
@@ -132,6 +132,8 @@ def report(out,p,records,cover,draws,synth,fingerprint,phase,archived=False, dev
     out.mkdir(parents=True,exist_ok=True)
     title="SYNTHETIC — not evidence" if synth else f"Observed {phase} cohort"
     common = dict(label=title,resource=PROFILE.name,seed=SEED,input_sha256=fingerprint,bootstrap_draws=draws,phase=phase)
+    if input_mode:
+        common["input_mode"] = input_mode
     results={m:compare(data,m,draws) for m in ("P","refresh","matched")}
     close_data = [(c,i,r) for c,i,r in data if r.close_scores]
     excluded = sum(r.excluded_us for c,i,r in data)

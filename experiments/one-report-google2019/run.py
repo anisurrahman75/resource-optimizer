@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, replace
 from contextlib import closing, contextmanager
 from tempfile import TemporaryDirectory
 from spool import Spool
+from parallel_replay import Callback, ordered
 from diagnostics import diagnostics, scaling
 from stats import transitions
 from functools import cache
@@ -229,20 +230,40 @@ def _replay_cohort(jobs, profiles, fit_cells, evaluation_cells, parity, archive,
     runs = [PolicyRun(profile, compact) for profile in profiles]
     if any(p != PROFILE for p in profiles) and set((*fit_cells,*evaluation_cells)) - set("abc"):
         raise ValueError("non-default configurations require development cells")
+    workers = int(os.environ.get("ONE_REPORT_WORKERS", "1"))
+    if workers < 1:
+        raise ValueError("ONE_REPORT_WORKERS must be positive")
+
+    def pass_keys(cell, include):
+        keys = jobs.ids if hasattr(jobs, "ids") else jobs.keys()
+        return sorted(key for key in keys if key[0] == cell and
+                      (include is None or include(key[1])) and
+                      (not joint or key in memory_jobs.ids))
+
+    banks = (jobs, memory_jobs)
+    def weight(key):
+        # Usage rows per job, when the bank knows them, to schedule large jobs first.
+        return sum(getattr(bank, "sizes", {}).get(key, 0) for bank in banks if bank is not None)
+
+    def load_arms(key):
+        return tuple(bank.job(*key) if hasattr(bank, "job") else bank[key]
+                     for bank in banks if bank is not None)
+
     xs = []
     counts = {}
     training_cells = dict.fromkeys((*fit_cells, *evaluation_cells)) if any(
         p.prior_pool != "cell" for p in profiles) else fit_cells
     for cell in training_cells:
         counts[cell] = 0
-        for (_,i), arms in paired_items(cell,(lambda i:i%2==0) if cell=="a" else None):
+        include = (lambda i:i%2==0) if cell=="a" else None
+        def train(arms, runs, counts, xs):
             histories = [history(job,0) for job in arms]
             starts = [initial(job,time_at(1)) for job in arms]
             if None in starts or not all(h.usable for h in histories):
-                continue
+                return
             truths = [outcome(job,1) for job in arms]
             if not all(t.covered and t.peaks for t in truths):
-                continue
+                return
             counts[cell] += 1
             @cache
             def training_fit(arm,shape):
@@ -266,6 +287,23 @@ def _replay_cohort(jobs, profiles, fit_cells, evaluation_cells, parity, archive,
                         run.groups[cell,group].append(vector)
             if cell in fit_cells:
                 xs.append(tuple(x for h in histories for x in (log(h.scale),log(h.exposure))))
+        if workers == 1:
+            for _, arms in paired_items(cell, include):
+                train(arms, runs, counts, xs)
+        else:
+            def train_one(key):
+                partial = [PolicyRun(run.profile) for run in runs]
+                count, features = {cell: 0}, []
+                train(load_arms(key), partial, count, features)
+                return count[cell], features, [(r.dev, r.groups) for r in partial]
+
+            for count, features, updates in ordered(workers, train_one, pass_keys(cell, include), banks, weight):
+                counts[cell] += count
+                xs.extend(features)
+                for run, (dev, groups) in zip(runs, updates):
+                    run.dev.extend(dev)
+                    for key, vectors in groups.items():
+                        run.groups[key].extend(vectors)
     if development is not None:
         development.update(counts)
     if compact and not all(counts.values()):
@@ -293,11 +331,11 @@ def _replay_cohort(jobs, profiles, fit_cells, evaluation_cells, parity, archive,
             # Feedback eligibility is determined solely by the measured week.
             include = runs[0].prev.__contains__ if t == 3 else (
                 lambda i: cell != "a" or parity is None or i%2 == parity)
-            for (c,i),arms in paired_items(cell,include):
+            def evaluate_one(i, arms, runs, archive, issue_archive, fixed_score):
                 histories = [history(job,t-1) for job in arms]
                 if joint and (not all(h.usable for h in histories) or
                               t == 2 and any(initial(job,time_at(t)) is None for job in arms)):
-                    continue
+                    return
                 @cache
                 def forecast(arm,profile):
                     return Forecast(histories[arm],time_at(t),"America/Los_Angeles" if pdt else ZONES[cell],profile)
@@ -335,6 +373,50 @@ def _replay_cohort(jobs, profiles, fit_cells, evaluation_cells, parity, archive,
                     feature = tuple(x for run in runs for x in run.today[i].feature)
                     for run in runs:
                         run.today[i].feature = feature
+            if workers == 1:
+                for (_, i), arms in paired_items(cell, include):
+                    evaluate_one(i, arms, runs, archive, issue_archive, fixed_score)
+            else:
+                # Ordinary API callbacks receive a snapshot from the instant of
+                # scoring. Production journals and tuning project smaller payloads.
+                def archive_args(t, c, ident, rec):
+                    return t, c, ident, replace(rec)
+                def fixed_args(profile, c, ident, job, rec):
+                    arm = next(n for n,r in enumerate(runs) if r.profile is profile)
+                    return arm, c, ident, replace(rec)
+                def apply_fixed(value):
+                    arm, c, ident, rec = value
+                    bank = banks[arm if joint else 0]
+                    job = bank.job(c, ident) if hasattr(bank, "job") else bank[c, ident]
+                    fixed_score(runs[arm].profile, c, ident, job, rec)
+
+                callbacks = [
+                    archive if not archive or isinstance(archive, Callback) else
+                        Callback(archive_args, lambda args: archive(*args)),
+                    Callback(lambda issue: issue, issue_archive) if issue_archive else None,
+                    fixed_score if not fixed_score or isinstance(fixed_score, Callback) else
+                        Callback(fixed_args, apply_fixed),
+                ]
+                def evaluate_key(key):
+                    # Pass inputs are inherited copy-on-write. Only these output
+                    # containers may be mutated by a job.
+                    partial = [replace(r, today={}, records=[], coverage=[]) for r in runs]
+                    effects = []
+                    def recorder(index, callback):
+                        if callback:
+                            return lambda *args: effects.append((index, callback.prepare(*args)))
+                    sinks = [recorder(n, cb) for n, cb in enumerate(callbacks)]
+                    evaluate_one(key[1], load_arms(key), partial, *sinks)
+                    return effects, [(r.today, r.records, r.coverage) for r in partial]
+
+                extra = tuple(bank for cb in callbacks if cb for bank in cb.banks)
+                for effects, updates in ordered(workers, evaluate_key, pass_keys(cell, include), banks + extra, weight):
+                    for index, value in effects:
+                        callbacks[index].commit(value)
+                    for run, (today, records, coverage) in zip(runs, updates):
+                        run.today.update(today)
+                        run.records.extend(records)
+                        run.coverage.extend(coverage)
             for run in runs:
                 run.prev = run.today
             if joint and t == 2:
@@ -569,10 +651,17 @@ def main(argv=None):
     scratch_root.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=scratch_root) as scratch:
         scratch = Path(scratch)
-        jobs = Spool(scratch/"rows.db", hashing())
+        use_cache = local_cells and scoring and a.phase == "pilot" and os.getenv("ONE_REPORT_SPOOL_CACHE")
+        if use_cache:
+            from spool_cache import open_cache
+            split = (a.split or "even") if a.configs else "full"
+            jobs, fingerprint = open_cache(local_cells, PROFILE.name, "peak", split, audited_counts, scratch)
+        else:
+            jobs = Spool(scratch/"rows.db", hashing())
+            fingerprint = digest.hexdigest()
         if a.configs:
             with closing(jobs.db):
-                sweep(jobs, configs, profiles, audited_counts, a, synthetic, digest.hexdigest(),
+                sweep(jobs, configs, profiles, audited_counts, a, synthetic, fingerprint,
                       local_cells,scratch,_replay_cohort)
             return
         if a.input_smoke:
@@ -622,17 +711,19 @@ def main(argv=None):
         label = "SYNTHETIC — not evidence" if synthetic else f"Observed {a.phase} cohort"
         with closing(jobs.db), open_journals(a.out) as (issues,closes), (scratch/"ledger.ndjson").open("w") as ledger:
             journals = dict(issues=Path(issues.name).name,closes=Path(closes.name).name)
-            def archive(t, cell, ident, rec):
-                entry = ledger_entry(cell, ident, rec, synthetic, a.phase)
-                key = dict(resource=PROFILE.name,unit=PROFILE.unit,cell=cell,id=ident,issue=entry["issue"],label=label)
-                print(json.dumps(dict(**key,action="close",disposition="closed" if rec.vector else "attrition",
+            def prepare_close(t, cell, ident, rec):
+                return ledger_entry(cell, ident, rec, synthetic, a.phase)
+            def persist_close(entry):
+                key = dict(resource=PROFILE.name,unit=PROFILE.unit,cell=entry["cell"],id=entry["id"],issue=entry["issue"],label=label)
+                print(json.dumps(dict(**key,action="close",disposition="closed" if entry["scores"] else "attrition",
                     issued_scores=entry["close_time_scores"],scores=entry["scores"])),file=closes,flush=True)
                 print(json.dumps(dict(**key,action="matured",issued_scores=entry["issued_scores"],
-                    excluded_at_close_us=rec.excluded_us)),file=closes,flush=True)
+                    excluded_at_close_us=entry["excluded_at_close_us"])),file=closes,flush=True)
                 if entry["oracle"] is not None:
                     print(json.dumps(dict(**key,action="retrospective",score=entry["oracle"],
-                        policy=rec.policy["O"],starts=rec.metrics["O_path_starts"])),file=closes,flush=True)
+                        policy=entry["policy"]["O"],starts=entry["audit"]["O_path_starts"])),file=closes,flush=True)
                 print(json.dumps(entry), file=ledger)
+            archive = Callback(prepare_close, persist_close)
             def persist_issue(issue):
                 print(json.dumps(dict(issue,label=label,resource=PROFILE.name,unit=PROFILE.unit)),file=issues,flush=True)
             try:
@@ -642,8 +733,8 @@ def main(argv=None):
                 if development:
                     writejson(a.out/"development.json",dict(resource=PROFILE.name,unit=PROFILE.unit,cells=development))
             input_audit=publish_diagnostics()
-        report(scratch, pooled, rec, cover, a.draws, synthetic, digest.hexdigest(), a.phase,
-               archived=True, development=development,input_audit=input_audit,journals=journals,
+        report(scratch, pooled, rec, cover, a.draws, synthetic, fingerprint, a.phase,
+               input_mode="spool-cache" if use_cache else None, archived=True, development=development,input_audit=input_audit,journals=journals,
                variants=dict(pdt=a.pdt,full_hours=a.full_hours,shorter=a.shorter))
         if freeze_sha256:
             writejson(a.out/"protocol.json", dict(freeze_sha256=freeze_sha256))

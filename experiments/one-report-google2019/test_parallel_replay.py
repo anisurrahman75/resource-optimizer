@@ -1,0 +1,227 @@
+"""End-to-end byte comparisons and fake audited Parquet cache coverage."""
+from collections import Counter
+from contextlib import closing, ExitStack, redirect_stderr
+from io import StringIO
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import run
+import spool_cache
+from local_rows import local_rows
+from spool import Spool
+from test_properties import fixture
+
+
+class ReplayTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.rows = fixture(17)
+        self.config = self.root/"configs.json"
+        self.config.write_text('[{}, {"prior_pool":"user"}]')
+
+    def test_worker_counts(self):
+        for resource, stage in (("cpu", "pilot"), ("cpu", "search"), ("memory", "search"),
+                                ("cpu", "joint"), ("cpu", "check")):
+            with self.subTest(resource=resource, stage=stage):
+                cells = "abc" if stage == "check" else "a"
+                shard = self.root/"rows"
+                shard.write_text("".join(json.dumps(dict(r, cell=c))+"\n" for c in cells for r in self.rows))
+                args = ["--fixture-input", shard, "--draws", "3"]
+                if stage != "pilot":
+                    args += ["--configs", self.config, "--tuning-stage", stage]
+                if stage in ("joint", "check"):
+                    self.config.write_text('[{}, {"joint":true,"cpu":{},"memory":{}}]')
+                    args += ["--memory-fixture", shard]
+                if stage == "check":
+                    args += ["--split", "odd"]
+                for workers in (1, 3):
+                    out = self.root/f"{stage}-{resource}-{workers}"
+                    subprocess.run([sys.executable, "-B", "run.py", *args, "--out", out], check=True,
+                                   env=dict(os.environ, ONE_REPORT_WORKERS=str(workers),
+                                            ONE_REPORT_RESOURCE=resource, PYTHONHASHSEED="41"))
+                    if workers == 1:
+                        baseline = out
+                self.assertEqual(sorted(p.name for p in out.iterdir()), sorted(p.name for p in baseline.iterdir()))
+                for p in out.iterdir():
+                    if p.name == "tuning-log.ndjson":
+                        def log(path):
+                            entries = list(map(json.loads, path.read_text().splitlines()))
+                            for row in entries:
+                                del row["date"]
+                            return entries
+                        self.assertEqual(log(p), log(baseline/p.name))
+                    else:
+                        self.assertEqual(p.read_bytes(), (baseline/p.name).read_bytes(), p.name)
+
+    def snapshot(self, cell="a", resource="cpu"):
+        directory = self.root/f"snapshot-{cell}"
+        directory.mkdir()
+        (directory/"snapshot.json").write_text(json.dumps(dict(cell=cell, resource=resource, status="complete",
+                                                              counts={}, usage_has_page_cache=True)))
+        counts = Counter()
+        for kind in spool_cache.KINDS:
+            rows = [dict(r["payload"], collection_id=r["collection_id"]) for r in self.rows if r["kind"] == kind]
+            if kind == "usage":
+                for i, r in enumerate(rows):
+                    r.update(disposition="accepted", shorter_valid=True, zero_us=0, unknown_us=0,
+                             page_cache_memory=.001, request_cpu=.1, copies=2 if i == 0 else 1)
+            counts[kind] = sum(r.get("copies", 1) for r in rows)
+            source = self.root/f"{kind}.json"
+            source.write_text("".join(json.dumps(r)+"\n" for r in rows))
+            path = directory/("collection.parquet" if kind == "collection" else f"{kind}/0.parquet")
+            path.parent.mkdir(exist_ok=True)
+            subprocess.run([os.environ["DUCKDB"], "-batch", "-bail", ":memory:", "-c",
+                            f"COPY (SELECT * FROM read_json_auto('{source}')) TO '{path}'"], check=True)
+        passed = dict(counts=counts, files={str(p.relative_to(directory)):sha256(p.read_bytes()).hexdigest()
+                                           for p in directory.rglob("*") if p.is_file()})
+        (self.root/"passed.json").write_text(json.dumps(passed))
+        (self.root/"usage-population.csv").write_text("day,allocation,collection_type,odd_id,cpu_us\n")
+        return directory, counts
+
+    def test_cache(self):
+        directory, counts = self.snapshot()
+        root = self.root
+        cache = root/"cache"
+        with ExitStack() as stack:
+            stack.enter_context(patch("protocol.audit_dir", return_value=root))
+            stack.enter_context(patch("protocol.audited", return_value=(directory, counts)))
+            stack.enter_context(patch.dict(os.environ, ONE_REPORT_SCRATCH=str(root), ONE_REPORT_WORKERS="2",
+                                          ONE_REPORT_SPOOL_CACHE="", ONE_REPORT_DUCKDB_THREADS="1"))
+            for sweep in (False, True):
+                args = ["--local-extraction", str(directory), "--draws", "2"]
+                if sweep:
+                    args += ["--configs", str(self.config)]
+                baseline, cached = (root/f"{name}-{sweep}" for name in ("baseline","cached"))
+                os.environ["ONE_REPORT_SPOOL_CACHE"] = ""
+                run.main([*args, "--out", str(baseline)])
+                os.environ["ONE_REPORT_SPOOL_CACHE"] = str(cache)
+                with ExitStack() as check:
+                    if sweep:
+                        check.enter_context(patch("spool_cache.local_rows", side_effect=AssertionError("cache miss")))
+                    run.main([*args, "--out", str(cached)])
+                for p in baseline.iterdir():
+                    target = cached/p.name
+                    if p.name in ("summary.json", "tuning.json", "tuning-log.ndjson"):
+                        def normalized(row):
+                            row.pop("date", None)
+                            for field in ("input_sha256","reference_inputs","inputs"):
+                                row.pop(field, None)
+                            for trial in row.get("summaries", []):
+                                trial.pop("inputs")
+                            return row
+                        def entries(path):
+                            return list(map(json.loads,path.read_text().splitlines())) if path.suffix == ".ndjson" else [json.loads(path.read_bytes())]
+                        actual = entries(target)
+                        for row in actual:
+                            self.assertEqual(row.pop("input_mode"), "spool-cache")
+                        self.assertEqual(list(map(normalized, entries(p))), list(map(normalized, actual)))
+                    else:
+                        self.assertEqual(p.read_bytes(), target.read_bytes(), p.name)
+            def open_bank(split, observation="peak"):
+                bank, digest = spool_cache.open_cache({"a":directory}, "cpu", observation, split, {"a":counts}, root)
+                stack.enter_context(closing(bank.db))
+                return bank
+            even = open_bank("even")
+            self.assertEqual(even.ids, {("a",34), ("a",36)})
+            expected = spool_cache.partition_counts(directory, "a", root, 0, counts)
+            self.assertEqual(even.counts, {("a",k):v for k,v in expected.items()})
+            full = open_bank("odd")
+            self.assertEqual(full.counts, {("a",k):v for k,v in counts.items()})
+            with self.assertRaises(sqlite3.OperationalError):
+                full.cells["a"].db.execute("delete from events")
+            self.assertEqual(len(list(cache.glob("*.db"))), 1)
+            receipt, = cache.glob("*.json")
+            pending = receipt.with_suffix(".pending")
+            receipt.rename(pending)
+            with patch("spool_cache.local_rows", side_effect=AssertionError("published spool rebuilt")):
+                self.assertEqual(open_bank("even").ids, even.ids)
+            self.assertTrue(receipt.is_file())
+            self.assertFalse(pending.exists())
+            db = root/"existing.db"
+            Spool(db, local_rows(directory, "a", root)).db.close()
+            os.environ["ONE_REPORT_SPOOL_CACHE"] = str(root/"adopted")
+            args = ["adopt", "--cell", "a", "--resource", "cpu", "--db", str(db)]
+            spool_cache.main(args)
+            self.assertFalse(db.exists())
+            with patch("spool_cache.local_rows", side_effect=AssertionError("adopted spool miss")):
+                self.assertEqual(open_bank("even").ids, even.ids)
+            Spool(db, iter(self.rows[:2])).db.close()
+            os.environ["ONE_REPORT_SPOOL_CACHE"] = str(root/"bad")
+            with self.assertRaisesRegex(ValueError, "counts differ"):
+                spool_cache.main(args)
+            self.assertTrue(db.is_file())
+
+    def test_cached_check(self):
+        paths, counts = {}, {}
+        for c in "abc":
+            paths[c], counts[c] = self.snapshot(c)
+            (paths[c]/"passed.json").write_bytes((self.root/"passed.json").read_bytes())
+        args = ["--local-extraction", *map(str,paths.values()), "--draws", "2", "--configs",
+                str(self.config), "--split", "odd", "--tuning-stage", "check"]
+        with patch("protocol.audit_dir", side_effect=lambda c,r: paths[c]), patch(
+                "protocol.audited", side_effect=lambda c,p:(p, counts[c])), patch.dict(os.environ,
+                ONE_REPORT_SCRATCH=str(self.root), ONE_REPORT_SPOOL_CACHE=str(self.root/"cache")):
+            reports = []
+            for workers in (1, 2):
+                out = self.root/str(workers)
+                with patch.dict(os.environ, ONE_REPORT_WORKERS=str(workers)):
+                    run.main([*args, "--out", str(out)])
+                reports.append((out/"tuning.json").read_bytes())
+            self.assertEqual(reports[0], reports[1])
+            report = json.loads(reports[0])
+            self.assertEqual(report["partition_counts"]["cpu"], counts)
+            self.assertEqual(set(report["summaries"][0]["fixed_by_cell"]), set("abc"))
+
+    def test_cached_memory_observations(self):
+        directory, counts = self.snapshot(resource="memory")
+        self.config.write_text('[{}, {"observation":"without_cache"}, {"observation":"complete_peak"}]')
+        # Import the memory-bound profile in a fresh interpreter. The fake audit
+        # supplies the ancillary episode reports. All three spool readers are real.
+        script = """
+import run, sys
+from pathlib import Path
+from unittest.mock import patch
+import json
+directory, configs, out = map(Path, sys.argv[1:])
+root = directory.parent
+counts = json.loads((root/"passed.json").read_bytes())["counts"]
+with patch("protocol.audited", return_value=(directory, counts)), patch("protocol.audit_dir", return_value=root), patch("memory_sensitivities.cache_counts", return_value={}), patch("memory_sensitivities.oom_proxy", return_value={}):
+    run.main(["--local-extraction",str(directory),"--configs",str(configs),"--out",str(out),"--draws","2"])
+"""
+        for workers in (1, 2):
+            out = self.root/str(workers)
+            subprocess.run([sys.executable, "-B", "-c", script, directory, self.config, out], check=True,
+                env=dict(os.environ, ONE_REPORT_RESOURCE="memory", ONE_REPORT_WORKERS=str(workers),
+                         ONE_REPORT_SCRATCH=str(self.root), ONE_REPORT_SPOOL_CACHE=str(self.root/"cache"),
+                         PYTHONHASHSEED="37"))
+        first = (self.root/"1"/"tuning.json").read_bytes()
+        self.assertEqual(first, (self.root/"2"/"tuning.json").read_bytes())
+        self.assertEqual(len(list((self.root/"cache").glob("*.db"))), 3)
+        self.assertTrue(all(s["paired"] for s in json.loads(first)["summaries"]))
+
+    def test_sealed_cache_inputs(self):
+        with patch.dict(os.environ, ONE_REPORT_SPOOL_CACHE=str(self.root/"cache"), ONE_REPORT_WORKERS="2"):
+            for cell in "defgh":
+                (self.root/"snapshot.json").write_text(json.dumps(dict(cell=cell)))
+                with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+                    run.main(["--configs", str(self.config), "--local-extraction", str(self.root),
+                              "--out", str(self.root)])
+            self.assertFalse((self.root/"cache").exists())
+
+
+class OrderedTests(unittest.TestCase):
+    def test_heaviest_first_schedule_keeps_key_order(self):
+        from parallel_replay import ordered
+        keys = list(range(40))
+        result = list(ordered(3, lambda key: key * key, keys, (), weight=lambda key: (key * 7) % 11))
+        self.assertEqual(result, [key * key for key in keys])

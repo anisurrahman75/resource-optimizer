@@ -149,6 +149,8 @@ Single-resource replay batches contain at most two configurations. A joint repla
 
 The scratch database stores typed instance events and usage keyed by a compact instance ID and window end. Standard five-minute windows need only their end timestamp. Exceptional starts, exact decimal usage text, arrival order, duplicate counts and matured dispositions survive replay.
 
+Set `ONE_REPORT_WORKERS=N` to replay each training and evaluation pass across N forked processes with independent read-only SQLite connections. The default is 1. The parent merges completed jobs and flushes their journal entries in serial order. Set `ONE_REPORT_SPOOL_CACHE=DIR` to reuse audited full-cell SQLite spools across local pilots, searches and checks. Each cell and observation has a separate entry keyed by the audited file hashes and reader code. Cell a splits share that entry. To register an existing, closed peak spool on the same filesystem, run `python3 -B spool_cache.py adopt --cell a --resource cpu --db PATH` with the cache directory set.
+
 Local CPU measurements used Python 3.12.3 on a Ryzen 5 5500U, with ten bootstrap draws and one run per entry. Database sizes include events and indexes. Wall times include generation, hashing, replay, diagnostics and report output. Other local tests ran concurrently.
 
 | Synthetic collections | Usage rows | JSON spool | Typed spool | JSON wall | Typed wall |
