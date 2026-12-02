@@ -225,3 +225,17 @@ class OrderedTests(unittest.TestCase):
         keys = list(range(40))
         result = list(ordered(3, lambda key: key * key, keys, (), weight=lambda key: (key * 7) % 11))
         self.assertEqual(result, [key * key for key in keys])
+
+    def test_memory_budget_schedule_keeps_key_order(self):
+        from parallel_replay import ordered
+        keys = list(range(300))
+        env = dict(ONE_REPORT_MEMORY_BUDGET_GB="1", ONE_REPORT_BYTES_PER_ROW="100", ONE_REPORT_HEAVY_ROWS="1000000")
+        with patch.dict(os.environ, env):
+            result = list(ordered(4, lambda key: (key, os.getpid()), keys, (),
+                                  weight=lambda key: 9_000_000 if key % 50 == 7 else key))
+        self.assertEqual([key for key, _ in result], keys)
+        heavy = {pid for key, pid in result if key % 50 == 7}
+        light = {pid for key, pid in result if key % 50 != 7}
+        self.assertEqual(len(heavy), 6)   # one fresh process per heavy job
+        self.assertFalse(heavy & light)
+        self.assertLessEqual(len(light), 4)  # light jobs reuse the pool's workers
