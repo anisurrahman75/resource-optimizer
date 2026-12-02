@@ -241,9 +241,12 @@ def _replay_cohort(jobs, profiles, fit_cells, evaluation_cells, parity, archive,
                       (not joint or key in memory_jobs.ids))
 
     banks = (jobs, memory_jobs)
+    event_weight = float(os.environ.get("ONE_REPORT_EVENT_WEIGHT", 0.5))
     def weight(key):
-        # Usage rows per job, when the bank knows them, to schedule large jobs first.
-        return sum(getattr(bank, "sizes", {}).get(key, 0) for bank in banks if bank is not None)
+        # Memory of a job in usage-row equivalents, when the bank knows its sizes: usage rows plus its
+        # events, which Spool.job also holds in memory, to schedule large jobs first within the budget.
+        return sum(getattr(bank, "sizes", {}).get(key, 0) + event_weight*getattr(bank, "events", {}).get(key, 0)
+                   for bank in banks if bank is not None)
 
     def load_arms(key):
         return tuple(bank.job(*key) if hasattr(bank, "job") else bank[key]

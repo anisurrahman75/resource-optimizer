@@ -63,14 +63,15 @@ def inspect_existing(path, cell):
                 counts[kind], = db.execute(f"select count(*) from {table}").fetchone()
                 even[kind], = db.execute(f"select count(*) from {table} where id%2=0").fetchone()
         # One ordered pass over the usage primary key gives the total, the even partition and the
-        # per-job sizes used to schedule large jobs first.
+        # per-job sizes used to schedule large jobs first. Events per job also count toward a job's memory.
         owner = dict(db.execute("select rowid, id from instances"))
         sizes = Counter()
         for stream, n in db.execute("select stream, count(*) from usage group by stream"):
             sizes[owner[stream]] += n
         counts["usage"] = sum(sizes.values())
         even["usage"] = sum(n for i, n in sizes.items() if i % 2 == 0)
-        return counts, even, sorted(ids), sizes
+        events = Counter(dict(db.execute("select id, count(*) from events group by id")))
+        return counts, even, sorted(ids), sizes, events
 
 
 def cached_cell(root, directory, cell, observation, passed, scratch, adopt=None):
@@ -99,7 +100,7 @@ def cached_cell(root, directory, cell, observation, passed, scratch, adopt=None)
                 raise ValueError(f"cached spool is missing its receipt: {path}")
 
             if adopt is None:
-                even, sizes = Counter(), Counter()
+                even, sizes, events = Counter(), Counter(), Counter()
                 def rows():
                     for row in local_rows(directory, cell, scratch, cache_windows=observation != "peak"):
                         ident = int(row["collection_id"])
@@ -107,17 +108,19 @@ def cached_cell(root, directory, cell, observation, passed, scratch, adopt=None)
                             even[row["kind"]] += 1
                         if row["kind"] == "usage":
                             sizes[ident] += 1
+                        elif row["kind"] == "instance":
+                            events[ident] += 1
                         yield row
                 built = Spool(staged, rows(), observation)
                 built.db.close()
                 counts = {k: built.counts[cell,k] for k in KINDS}
                 ids = sorted(i for _, i in built.ids)
             else:
-                counts, even, ids, sizes = inspect_existing(adopt, cell)
+                counts, even, ids, sizes, events = inspect_existing(adopt, cell)
             if counts != audited:
                 raise ValueError(f"spool counts differ from audited counts for {cell}")
             meta = dict(inputs=inputs, counts={cell: counts}, even={k: even[k] for k in KINDS},
-                        ids=ids, sizes=sorted(sizes.items()), complete=True)
+                        ids=ids, sizes=sorted(sizes.items()), events=sorted(events.items()), complete=True)
             with pending.open("w") as stream:
                 json.dump(meta, stream, sort_keys=True)
                 stream.write("\n")
@@ -136,6 +139,7 @@ class CellSpools:
         self.ids = set()
         self.counts = Counter()
         self.sizes = {}
+        self.events = {}
         self.db = ExitStack()
 
     def job(self, cell, ident, metadata=False):
@@ -175,6 +179,7 @@ def open_cache(paths, resource, observation, split, audited, scratch):
             bank.ids.update((cell, i) for i in ids)
             selected = set(ids)
             bank.sizes.update(((cell, i), n) for i, n in meta.get("sizes", ()) if i in selected)
+            bank.events.update(((cell, i), n) for i, n in meta.get("events", ()) if i in selected)
             bank.counts.update({(cell,k): n for k,n in counts.items() if n})
     except BaseException:
         bank.db.close()

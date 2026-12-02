@@ -154,7 +154,11 @@ class ReplayTests(unittest.TestCase):
             spool_cache.main(args)
             self.assertFalse(db.exists())
             with patch("spool_cache.local_rows", side_effect=AssertionError("adopted spool miss")):
+                adopted = open_bank("odd")
                 self.assertEqual(open_bank("even").ids, even.ids)
+            # Built and adopted receipts agree on per-job usage rows and events.
+            self.assertTrue(full.sizes and full.events)
+            self.assertEqual((adopted.sizes, adopted.events), (full.sizes, full.events))
             Spool(db, iter(self.rows[:2])).db.close()
             os.environ["ONE_REPORT_SPOOL_CACHE"] = str(root/"bad")
             with self.assertRaisesRegex(ValueError, "counts differ"):
