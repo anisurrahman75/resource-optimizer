@@ -24,7 +24,7 @@ from resources import PROFILE, PROFILES, Profile
 from trace import HOUR, frequency_hours, identities, initial, load_rows, time_at, week, matured_outcome
 
 METHODS = ("P","E","E-fixedK","last-winner","refresh","matched","related","peer3",
-           "matched-next","Q-grid","Q-cont","p95","p99","last-hour","Autopilot-style","VPA-style")
+           "matched-next","Q-grid","Q-cont","p95","p99","last-hour","Autopilot-style","VPA-style","Request")
 
 
 TUNING_METHODS = ("P","E","refresh","matched")
@@ -193,6 +193,28 @@ def last_level(schedule):
     return schedule.last() if isinstance(schedule, InstanceLevels) else schedule[-1]
 
 
+def job_weight(banks):
+    event_weight = float(os.environ.get("ONE_REPORT_EVENT_WEIGHT", 0.5))
+    def weight(key):
+        # Memory of a job in usage-row equivalents, when the bank knows its sizes: usage rows plus its
+        # events, which Spool.job also holds in memory, to schedule large jobs first within the budget.
+        return sum(getattr(bank, "sizes", {}).get(key, 0) + event_weight*getattr(bank, "events", {}).get(key, 0)
+                   for bank in banks if bank is not None)
+    return weight
+
+
+def inspect_each(jobs):
+    """Run the per-job diagnostics inspection on ONE_REPORT_WORKERS processes, in key order."""
+    workers = int(os.environ.get("ONE_REPORT_WORKERS", "1"))
+    if workers == 1:
+        return None
+    def each(cell, inspect):
+        keys = sorted(key for key in jobs.ids if key[0] == cell)
+        return ordered(workers, lambda key: (key[1], inspect(key[1], jobs.job(*key))), keys, (jobs,),
+                       job_weight((jobs,)))
+    return each
+
+
 def _replay_cohort(jobs, profiles, fit_cells, evaluation_cells, parity, archive, issue_archive,
                   development, pdt, shorter, full_hours, compact=False, memory_jobs=None, fixed_score=None):
     joint = memory_jobs is not None
@@ -241,12 +263,7 @@ def _replay_cohort(jobs, profiles, fit_cells, evaluation_cells, parity, archive,
                       (not joint or key in memory_jobs.ids))
 
     banks = (jobs, memory_jobs)
-    event_weight = float(os.environ.get("ONE_REPORT_EVENT_WEIGHT", 0.5))
-    def weight(key):
-        # Memory of a job in usage-row equivalents, when the bank knows its sizes: usage rows plus its
-        # events, which Spool.job also holds in memory, to schedule large jobs first within the budget.
-        return sum(getattr(bank, "sizes", {}).get(key, 0) + event_weight*getattr(bank, "events", {}).get(key, 0)
-                   for bank in banks if bank is not None)
+    weight = job_weight(banks)
 
     def load_arms(key):
         return tuple(bank.job(*key) if hasattr(bank, "job") else bank[key]
@@ -688,7 +705,7 @@ def main(argv=None):
             jobs.verify(manifest)
         def publish_diagnostics():
             diag=diagnostics(jobs.items_for,"a" if a.phase=="pilot" else "bcdefgh",a.phase=="pilot",
-                             shorter=a.shorter,full_hours=a.full_hours,pdt=a.pdt)
+                             shorter=a.shorter,full_hours=a.full_hours,pdt=a.pdt,each=inspect_each(jobs))
             for cell in local_cells:
                 if cell not in audited_counts:
                     continue

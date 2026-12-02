@@ -32,9 +32,10 @@ def forecast(h,p):
 
 class Variants(unittest.TestCase):
     def test_registered_ledger_bytes(self):
-        # Hashes captured from the pre-change replay on fixture(12).
-        for resource,want in (("cpu","995ce540133a2db33a38f49484541f5452f4f6ca5653f849d4be11df1fc2add6"),
-                              ("memory","5f5d9327280b6fabb1a6b28cc9261902f6112ee02302852eed40f87670819f5a")):
+        # Hashes captured from the replay on fixture(12), with the Request baseline (2026-12-02; equal to the
+        # earlier hashes once the Request entries are removed).
+        for resource,want in (("cpu","36f0d1e60eaead71106f2e516f6ed50eaae3079f53a234a009629bf3c7ccfcf2"),
+                              ("memory","47b13f9f88acba28dc966138ccf77ca6a349bfe934b3bf4344b2826b3ce7151b")):
             child(f"""
                 from test_properties import fixture, ledger
                 import hashlib,json

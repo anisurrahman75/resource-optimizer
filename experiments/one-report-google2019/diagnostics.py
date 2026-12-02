@@ -72,13 +72,19 @@ def inspect_job(job, development, zone, shorter, full_hours):
                 outside_closes=outside_closes(job), weeks=weeks, issues=issues)
 
 
-def diagnostics(items, cells, pilot=False, shorter=False, full_hours=False, pdt=False):
+def diagnostics(items, cells, pilot=False, shorter=False, full_hours=False, pdt=False, each=None):
+    """each(cell, inspect), when given, yields (id, inspect(id, job)) for every job of the cell in
+    items() order, for example on several processes."""
     output = {}
     for cell in cells:
         ids = identities(items(cell, metadata=True), cell, time_at(3))
         zone = "America/Los_Angeles" if pdt else ZONES[cell]
-        jobs = {i:inspect_job(job, cell in "bc" or (pilot and i%2 == 0), zone, shorter, full_hours)
-                for (_, i), job in items(cell)}
+        def inspect(i, job):
+            return inspect_job(job, cell in "bc" or (pilot and i%2 == 0), zone, shorter, full_hours)
+        if each is None:
+            jobs = {i:inspect(i, job) for (_, i), job in items(cell)}
+        else:
+            jobs = dict(each(cell, inspect))
         known = [i for i, r in jobs.items() if r["closed"] and ids[i][0]]
         families = Counter(ids[i][1] for i in known)
         logical = Counter(ids[i][0] for i in known)

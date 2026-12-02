@@ -243,3 +243,24 @@ class OrderedTests(unittest.TestCase):
         self.assertEqual(len(heavy), 6)   # one fresh process per heavy job
         self.assertFalse(heavy & light)
         self.assertLessEqual(len(light), 4)  # light jobs reuse the pool's workers
+
+
+class DiagnosticsTests(unittest.TestCase):
+    def test_parallel_inspection_matches_serial(self):
+        from diagnostics import diagnostics
+        with TemporaryDirectory() as tmp:
+            jobs = Spool(Path(tmp)/"rows.db", iter(fixture(17)))
+            with closing(jobs.db):
+                with patch.dict(os.environ, ONE_REPORT_WORKERS="1"):
+                    self.assertIsNone(run.inspect_each(jobs))
+                serial = diagnostics(jobs.items_for, "a", True)
+                self.assertGreater(len(serial["a"]["jobs"]), 2)
+                self.assertTrue(any(r["closed"] for r in serial["a"]["jobs"].values()))
+                for env in (dict(ONE_REPORT_WORKERS="3"),
+                            dict(ONE_REPORT_WORKERS="3", ONE_REPORT_MEMORY_BUDGET_GB="1",
+                                 ONE_REPORT_HEAVY_ROWS="0")):
+                    with self.subTest(**env), patch.dict(os.environ, env):
+                        parallel = diagnostics(jobs.items_for, "a", True, each=run.inspect_each(jobs))
+                        self.assertEqual(json.dumps(parallel, sort_keys=True, default=str),
+                                         json.dumps(serial, sort_keys=True, default=str))
+                        self.assertEqual(list(parallel["a"]["jobs"]), list(serial["a"]["jobs"]))

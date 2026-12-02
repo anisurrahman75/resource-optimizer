@@ -140,6 +140,10 @@ def report(out,p,records,cover,draws,synth,fingerprint,phase,archived=False, dev
     common["primary_accounting"] = "matured"
     common["close_time_only"] = dict(excluded_us=excluded, jobs=len(close_data),
         comparisons={m:compare(close_data,m,draws,fixed_cells=cells,close_time=True) for m in results})
+    # Headline contrasts: E against the status quo (the Borg request kept for the week) and the two
+    # production references. Descriptive; the fixed sequence above stays the formal gate.
+    industry={m:compare(data,m,draws) for m in ("Request","Autopilot-style","VPA-style")
+              if all(m in r.result for c,i,r in data)}
     secondary={}
     for a,b in [("E","last-winner"),("Q-grid","E-fixedK"),("E-fixedK","E"),
                 ("Q-cont","Q-grid"),("E","related"),("E","peer3"),("E","matched-next")]:
@@ -208,6 +212,9 @@ def report(out,p,records,cover,draws,synth,fingerprint,phase,archived=False, dev
        if input_audit is not None else "Input population audit unavailable for this in-memory report"),
       ("Selection",f"distinct schedules per job {[(i,r.metrics['distinct']) for c,i,r in data]}; crossings {key('crossings')}; cost rank reversals {key('rank_reversals')}; E fallback {key('E_fallback')}/{len(data)}"),
       ("E differs (fraction)",str(ratios)),
+      *((f"E vs {m}",f"reservation reduction {percent(v['point'][0])}; 95% bounds "
+         f"{tuple(percent(x) for x in v['reduction_interval']) if v['reduction_interval'] else None}; "
+         f"harms {v['point'][1:]}; one-sided bounds {v['upper']}") for m,v in industry.items()),
       ("Reservation",f"E/P reduction {percent(effects['point'][0])}; 95% bounds {ci}; approximate MDE {percent(mde)}; target {percent(PROFILE.min_reduction)}"),
       ("Fixed-sequence decisions",", ".join(f"{m}: {v['gate_status']}" for m,v in results.items())),
       ("Harms",f"frequency excess, V_E−1.10 V_P per h, changes: {effects['point'][1:]}; one-sided bounds {effects['upper']}; limits {', '.join(map(str, PROFILE.harm_limits))}"),
@@ -221,7 +228,7 @@ def report(out,p,records,cover,draws,synth,fingerprint,phase,archived=False, dev
     (out/"report.md").write_text("# "+title+"\n\nIntervals condition on the realized fits, controls, cells (five in confirmation), and week.\n\n| Pilot output | Value |\n|---|---|\n"+
         "".join(f"| {a} | {b} |\n" for a,b in sections))
     writejson(out/"summary.json",dict(**common,pooled=p,comparisons=results,metrics=rows,
-        development=development,variants=variants,secondary=secondary,supported=supported,
+        development=development,variants=variants,secondary=secondary,industry=industry,supported=supported,
         family_bootstrap=family,input_audit=input_audit,journals=journals,equivalence=dict(forward=forward,reverse=reverse,passes=equivalent),
         cell_exposure_share={c:sum(r.actual.exposure for cell,i,r in data if cell==c)/observed for c in cells},
         environment=platform.python_version(),dose=f"7d lookback; eps {float(PROFILE.eps):g}; n0=2; gamma={PROFILE.gamma:g}"))

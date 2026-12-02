@@ -183,6 +183,10 @@ class Forecast(Curve):
         }
         self.external["last-hour"] = tuple(rounded(median(by_hour[h])) if by_hour[h] else None for h in range(168))
         self.external.update(histogram_targets(history.samples, profile))
+        # Status quo: keep the request in force at issue (Borg request, no rightsizing). external()
+        # fills every hour with the method's start, which is the job's request at week 2 and
+        # carries it into week 3.
+        self.external["Request"] = (None,)*168
 
     def schedule(self, policy):
         common = super().schedule(policy)

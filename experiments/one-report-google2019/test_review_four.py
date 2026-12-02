@@ -140,8 +140,8 @@ class ReviewFour(unittest.TestCase):
 
     def test_registered_cli_bytes(self):
         from test_memory import child
-        for resource,digest in (("cpu","168308a47da675f85c19261f226f940f8cd792eeb36087e0f49a0398982f45c1"),
-                                ("memory","c3e4f92e74e6d351cf1d0843d3e69a0f2e7be524a1c0ef99262d7dec1add182a")):
+        for resource,digest in (("cpu","f8eea99e4d4de3a8f1cf63668978e8159b1da8f3416eba17b366203ac1dfe933"),
+                                ("memory","8c0d3ef3667f9748f334fad323c29634c203fdcd9f83a70eaecde82d0caa6b3e")):
             child(f"""
                 from test_review_four import *
                 with TemporaryDirectory() as tmp:
