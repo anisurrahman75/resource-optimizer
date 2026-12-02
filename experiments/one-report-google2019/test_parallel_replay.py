@@ -9,6 +9,7 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import sys
+import time
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -244,6 +245,35 @@ class OrderedTests(unittest.TestCase):
         self.assertFalse(heavy & light)
         self.assertLessEqual(len(light), 4)  # light jobs reuse the pool's workers
 
+
+    def test_memory_guard_reruns_newest_heavy_job_alone(self):
+        from parallel_replay import ordered
+        def task(key):
+            if key in (1, 2):
+                block = b"\x01" * 400_000_000
+                time.sleep(3)
+                return key, os.getpid(), len(block)
+            return key, os.getpid(), 0
+        env = dict(ONE_REPORT_MEMORY_BUDGET_GB="10", ONE_REPORT_BYTES_PER_ROW="1",
+                   ONE_REPORT_HEAVY_ROWS="1000000", ONE_REPORT_MEMORY_GUARD_GB="0.65")
+        err = StringIO()
+        with patch.dict(os.environ, env), redirect_stderr(err):
+            result = list(ordered(4, task, list(range(6)), (),
+                                  weight=lambda key: 9_000_000 if key in (1, 2) else key))
+        self.assertEqual([r[0] for r in result], list(range(6)))
+        self.assertEqual([r[2] for r in result], [0, 400_000_000, 400_000_000, 0, 0, 0])
+        self.assertEqual(err.getvalue().count("memory guard"), 1)
+        self.assertEqual(err.getvalue().count("heavy job"), 2)
+
+    def test_heavy_job_failure_is_raised(self):
+        from parallel_replay import ordered
+        def task(key):
+            if key == 1:
+                raise ValueError("broken job")
+            return key
+        env = dict(ONE_REPORT_MEMORY_BUDGET_GB="1", ONE_REPORT_HEAVY_ROWS="1000000")
+        with patch.dict(os.environ, env), self.assertRaisesRegex(RuntimeError, "broken job"):
+            list(ordered(2, task, list(range(4)), (), weight=lambda key: 9_000_000 if key == 1 else 0))
 
 class DiagnosticsTests(unittest.TestCase):
     def test_parallel_inspection_matches_serial(self):
