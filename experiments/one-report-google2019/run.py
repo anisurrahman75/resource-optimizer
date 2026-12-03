@@ -6,7 +6,7 @@ from dataclasses import dataclass, field, replace
 from contextlib import closing, contextmanager
 from tempfile import TemporaryDirectory
 from spool import Spool
-from parallel_replay import Callback, ordered
+from parallel_replay import Callback, Checkpoint, ordered, use_checkpoint
 from diagnostics import diagnostics, scaling
 from stats import transitions
 from functools import cache
@@ -14,6 +14,7 @@ from math import log
 from hashlib import sha256
 import json
 import os
+import sys
 from statistics import pstdev
 from pathlib import Path
 from types import MappingProxyType
@@ -551,7 +552,44 @@ def open_journals(directory):
         yield issues, closes
 
 
+# Settings that change only how work is scheduled, never a result; a resumed run may change them.
+SCHEDULING_SETTINGS = {"ONE_REPORT_CHECKPOINT", "ONE_REPORT_WORKERS", "ONE_REPORT_MEMORY_BUDGET_GB",
+                       "ONE_REPORT_BYTES_PER_ROW", "ONE_REPORT_HEAVY_ROWS", "ONE_REPORT_MEMORY_GUARD_GB",
+                       "ONE_REPORT_EVENT_WEIGHT", "ONE_REPORT_SCRATCH"}
+
+
+def open_checkpoint(argv):
+    """Resume from ONE_REPORT_CHECKPOINT when set: replay results already stored for the same code,
+    arguments and result-affecting settings are reused; others are computed and stored."""
+    path = os.environ.get("ONE_REPORT_CHECKPOINT")
+    if not path:
+        return None
+    here = Path(__file__).resolve().parent
+    code = {f.name: sha256(f.read_bytes()).hexdigest() for f in sorted(here.glob("*.py"))
+            if not f.name.startswith("test_")}
+    env = {k: v for k, v in sorted(os.environ.items())
+           if k.startswith("ONE_REPORT_") and k not in SCHEDULING_SETTINGS}
+    # Where the outputs go does not change them, so a resumed run may write somewhere new.
+    argv = [str(x) for x in argv]
+    kept = [x for i, x in enumerate(argv) if x != "--out" and not x.startswith("--out=")
+            and (i == 0 or argv[i-1] != "--out")]
+    checkpoint = Checkpoint(path, dict(argv=kept, code=code, env=env, resource=PROFILE.name))
+    use_checkpoint(checkpoint)
+    return checkpoint
+
+
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    checkpoint = open_checkpoint(argv)
+    try:
+        return _main(argv)
+    finally:
+        if checkpoint is not None:
+            use_checkpoint(None)
+            checkpoint.close()
+
+
+def _main(argv):
     from stats import report, ledger_entry, writejson
     from synthetic import rows, large_rows
     p = argparse.ArgumentParser(description=__doc__)

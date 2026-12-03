@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 from tempfile import TemporaryDirectory
+from types import MappingProxyType
 import unittest
 from unittest.mock import patch
 
@@ -63,6 +64,47 @@ class ReplayTests(unittest.TestCase):
                         self.assertEqual(log(p), log(baseline/p.name))
                     else:
                         self.assertEqual(p.read_bytes(), (baseline/p.name).read_bytes(), p.name)
+
+    def test_checkpoint_resume_matches_uninterrupted_run(self):
+        shard = self.root/"rows"
+        shard.write_text("".join(json.dumps(dict(r, cell="a"))+"\n" for r in self.rows))
+        checkpoint = self.root/"checkpoint.db"
+        def run_once(out, workers, budget="", resume=True):
+            env = dict(os.environ, ONE_REPORT_WORKERS=str(workers), ONE_REPORT_RESOURCE="cpu",
+                       PYTHONHASHSEED="41", ONE_REPORT_HEAVY_ROWS="0")
+            env.pop("ONE_REPORT_MEMORY_BUDGET_GB", None)
+            if budget:
+                env["ONE_REPORT_MEMORY_BUDGET_GB"] = budget
+            if resume:
+                env["ONE_REPORT_CHECKPOINT"] = str(checkpoint)
+            return subprocess.run([sys.executable, "-B", "run.py", "--fixture-input", shard, "--draws", "3",
+                                   "--out", out], check=True, env=env, capture_output=True, text=True).stderr
+        baseline = self.root/"baseline"
+        run_once(baseline, 1, resume=False)
+        run_once(self.root/"first", 3)
+        with closing(sqlite3.connect(checkpoint)) as db:
+            total, = db.execute("select count(*) from results").fetchone()
+            self.assertGreaterEqual(total, 4)
+            # Forget the results of half the jobs in every pass, as if the run stopped part way.
+            db.execute("delete from results where key in (select key from results group by key "
+                       "order by key limit (select count(distinct key)/2 from results))")
+            db.commit()
+            left, = db.execute("select count(*) from results").fetchone()
+        self.assertLess(left, total)
+        for name, workers, budget in (("resumed", 2, "1"), ("reused", 3, "")):
+            log = run_once(self.root/name, workers, budget)
+            self.assertIn("checkpoint: pass", log)
+            out = self.root/name
+            self.assertEqual(sorted(p.name for p in out.iterdir()), sorted(p.name for p in baseline.iterdir()))
+            for p in out.iterdir():
+                self.assertEqual(p.read_bytes(), (baseline/p.name).read_bytes(), (name, p.name))
+        with closing(sqlite3.connect(checkpoint)) as db:
+            self.assertEqual(db.execute("select count(*) from results").fetchone()[0], total)
+        with self.assertRaises(subprocess.CalledProcessError) as caught:
+            subprocess.run([sys.executable, "-B", "run.py", "--fixture-input", shard, "--draws", "4",
+                            "--out", self.root/"other"], check=True, capture_output=True, text=True,
+                           env=dict(os.environ, ONE_REPORT_WORKERS="3", ONE_REPORT_CHECKPOINT=str(checkpoint)))
+        self.assertIn("belongs to a different run", caught.exception.stderr)
 
     def snapshot(self, cell="a", resource="cpu"):
         directory = self.root/f"snapshot-{cell}"
@@ -274,6 +316,50 @@ class OrderedTests(unittest.TestCase):
         env = dict(ONE_REPORT_MEMORY_BUDGET_GB="1", ONE_REPORT_HEAVY_ROWS="1000000")
         with patch.dict(os.environ, env), self.assertRaisesRegex(RuntimeError, "broken job"):
             list(ordered(2, task, list(range(4)), (), weight=lambda key: 9_000_000 if key == 1 else 0))
+
+    def test_checkpoint_reuses_stored_results(self):
+        from parallel_replay import Checkpoint, ordered, use_checkpoint
+        keys = [("a", i) for i in range(30)]
+        missing = {keys[4], keys[17]}
+        mode = {"resume": False}
+        def first_task(key):
+            if mode["resume"] and key not in missing:
+                raise AssertionError(f"recomputed {key}")
+            return {"k": key, "v": MappingProxyType({"x": key[1]})}
+        def second_task(key):
+            if mode["resume"] and key not in missing:
+                raise AssertionError(f"recomputed {key}")
+            return key[1] * 2
+        def passes(path, identity):
+            cp = Checkpoint(path, identity)
+            use_checkpoint(cp)
+            try:
+                return (list(ordered(3, first_task, keys, (), weight=lambda key: key[1])),
+                        list(ordered(2, second_task, keys, ())))
+            finally:
+                use_checkpoint(None)
+                cp.close()
+        def plain(results):
+            return [dict(r, v=dict(r["v"])) for r in results[0]], results[1]
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/"cp.db"
+            for env in ({}, dict(ONE_REPORT_MEMORY_BUDGET_GB="1", ONE_REPORT_HEAVY_ROWS="10")):
+                with self.subTest(**env), patch.dict(os.environ, env):
+                    path.unlink(missing_ok=True)
+                    mode["resume"] = False
+                    first = passes(path, {"run": 1})
+                    with closing(sqlite3.connect(path)) as db:
+                        db.execute("delete from results where key in (?, ?)", tuple(map(repr, missing)))
+                        db.commit()
+                    mode["resume"] = True
+                    err = StringIO()
+                    with redirect_stderr(err):
+                        again = passes(path, {"run": 1})
+                    self.assertEqual(plain(again), plain(first))
+                    self.assertIsInstance(again[0][0]["v"], MappingProxyType)
+                    self.assertEqual(err.getvalue().count("reuses 28 of 30"), 2)
+                    with self.assertRaisesRegex(ValueError, "different run"):
+                        Checkpoint(path, {"run": 2})
 
 class DiagnosticsTests(unittest.TestCase):
     def test_parallel_inspection_matches_serial(self):

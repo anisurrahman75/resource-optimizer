@@ -1,9 +1,12 @@
 """Ordered, bounded fork passes over independent collection IDs."""
 from collections import deque
+from hashlib import sha256
+import json
 from concurrent.futures import ProcessPoolExecutor
 from multiprocessing import get_context
 from multiprocessing.reduction import ForkingPickler
 import os
+import pickle
 from pathlib import Path
 import sqlite3
 import sys
@@ -37,6 +40,76 @@ class Callback:
         self.commit(self.prepare(*args))
 
 
+
+ForkingPickler.register(MappingProxyType, _reduce_proxy)
+_checkpoint = None
+
+
+class Checkpoint:
+    """Results of ordered() passes, kept per key on disk so an interrupted run can resume.
+
+    Each pass is named by its position in the run's sequence of passes, the task's name and a hash of
+    its keys. A resumed run replays the same passes in the same order: stored results are read back,
+    only missing keys are computed, and the parent applies every result in key order as before, so
+    the outputs are the same as an uninterrupted run. The identity (code, arguments, settings that
+    affect results) must match the stored one, or the checkpoint is refused."""
+    def __init__(self, path, identity):
+        self.path = Path(path)
+        self.db = sqlite3.connect(self.path, isolation_level=None)
+        self.db.execute("pragma journal_mode=wal")
+        self.db.execute("pragma synchronous=normal")
+        self.db.execute("create table if not exists meta(name text primary key, value text)")
+        self.db.execute("create table if not exists results(pass text, key text, value blob, "
+                        "primary key(pass, key)) without rowid")
+        wanted = json.dumps(identity, sort_keys=True)
+        row = self.db.execute("select value from meta where name='identity'").fetchone()
+        if row is None:
+            self.db.execute("insert into meta values('identity', ?)", (wanted,))
+        elif row[0] != wanted:
+            stored = json.loads(row[0])
+            changed = sorted(k for k in set(stored) | set(identity) if stored.get(k) != identity.get(k))
+            self.db.close()
+            raise ValueError(f"checkpoint {self.path} belongs to a different run (differs in {changed}); "
+                             "move it aside to start over")
+        self.calls, self.saved = 0, time.time()
+        self.db.execute("begin")
+
+    def name(self, task, keys):
+        digest = sha256()
+        for key in keys:
+            digest.update(repr(key).encode() + b"\n")
+        label = getattr(task, "__qualname__", type(task).__qualname__)
+        self.calls += 1
+        return f"{self.calls - 1}:{label}:{digest.hexdigest()}"
+
+    def stored(self, name):
+        return {key for key, in self.db.execute("select key from results where pass=?", (name,))}
+
+    def load(self, name, key):
+        value, = self.db.execute("select value from results where pass=? and key=?", (name, repr(key))).fetchone()
+        return pickle.loads(value)
+
+    def save(self, name, key, value):
+        self.db.execute("insert or replace into results values(?,?,?)",
+                        (name, repr(key), bytes(ForkingPickler.dumps(value))))
+        if time.time() - self.saved >= 10:
+            self.commit()
+
+    def commit(self):
+        self.db.execute("commit")
+        self.db.execute("begin")
+        self.saved = time.time()
+
+    def close(self):
+        self.db.execute("commit")
+        self.db.close()
+
+
+def use_checkpoint(checkpoint):
+    """Store and reuse the results of every later ordered() pass in checkpoint (None to stop)."""
+    global _checkpoint
+    _checkpoint = checkpoint
+
 def _initialize(task, databases):
     global _task
     for spool, path in databases:
@@ -52,8 +125,28 @@ def _execute(key):
 def ordered(workers, task, keys, banks, weight=None):
     """Yield task(key) in key order. All keys are queued at once, heaviest first, so one large job
     at the head of the order does not leave the other workers idle. Results that finish early wait
-    in the parent until their turn."""
+    in the parent until their turn. With a checkpoint in use, finished results are stored as they
+    arrive and stored results are reused instead of recomputed."""
     keys = list(keys)
+    checkpoint = _checkpoint
+    if checkpoint is None:
+        yield from _ordered(workers, task, keys, banks, weight)
+        return
+    name = checkpoint.name(task, keys)
+    stored = checkpoint.stored(name)
+    todo = [key for key in keys if repr(key) not in stored]
+    if stored:
+        print(f"checkpoint: pass {name.split(':')[0]} {name.split(':')[1]} reuses {len(keys)-len(todo)} "
+              f"of {len(keys)} results", file=sys.stderr, flush=True)
+    computed = _ordered(workers, task, todo, banks, weight, lambda key, value: checkpoint.save(name, key, value))
+    for key in keys:
+        yield checkpoint.load(name, key) if repr(key) in stored else next(computed)
+    for _ in computed:
+        raise RuntimeError("checkpointed pass produced extra results")
+    checkpoint.commit()
+
+
+def _ordered(workers, task, keys, banks, weight=None, save=None):
     databases = {}
     for bank in banks:
         spools = bank.cells.values() if hasattr(bank, "cells") else (bank,)
@@ -63,13 +156,18 @@ def ordered(workers, task, keys, banks, weight=None):
     schedule = sorted(range(len(keys)), key=lambda n: -weight(keys[n])) if weight else range(len(keys))
     budget = float(os.environ.get("ONE_REPORT_MEMORY_BUDGET_GB", 0)) * 1e9
     if budget:
-        yield from _budgeted(workers, task, keys, list(databases.values()), schedule, weight, budget)
+        yield from _budgeted(workers, task, keys, list(databases.values()), schedule, weight, budget, save)
+        return
+    if not keys:
         return
     with ProcessPoolExecutor(workers, mp_context=get_context("fork"), initializer=_initialize,
                              initargs=(task, list(databases.values()))) as pool:
         futures = {n: pool.submit(_execute, keys[n]) for n in schedule}
         for n in range(len(keys)):
-            yield futures.pop(n).result()
+            result = futures.pop(n).result()
+            if save:
+                save(keys[n], result)
+            yield result
 
 
 
@@ -148,7 +246,7 @@ class _Light:
         return self.result.get()
 
 
-def _budgeted(workers, task, keys, databases, schedule, weight, budget):
+def _budgeted(workers, task, keys, databases, schedule, weight, budget, save=None):
     """Run heavy jobs (at least ONE_REPORT_HEAVY_ROWS usage rows) one per fresh forked process,
     largest first, while their estimated memory fits the budget. Light jobs run in chunks on
     reused workers; each light worker is charged for the largest light job it could hold.
@@ -234,6 +332,9 @@ def _budgeted(workers, task, keys, databases, schedule, weight, budget):
                     else:
                         result = unit.get()
                     done.update(zip(unit.unit, result))
+                    if save:
+                        for n, value in zip(unit.unit, result):
+                            save(keys[n], value)
                 while following in done:
                     yield done.pop(following)
                     following += 1
