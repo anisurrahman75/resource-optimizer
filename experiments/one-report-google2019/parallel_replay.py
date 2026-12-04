@@ -187,6 +187,42 @@ def _anon_bytes(pid):
     return 0
 
 
+def _rss_anon(pid):
+    """Resident anonymous memory of a process from /proc/PID/status (a counter: cheap to read).
+    It includes the pages a forked child still shares with its parent."""
+    try:
+        with open(f"/proc/{pid}/status") as f:
+            for line in f:
+                if line.startswith("RssAnon:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
+def _service_memory_stat(cgroup):
+    """memory.stat of the systemd service this process runs in (from /proc/self/cgroup text), or
+    None outside a service of its own. Reading smaps_rollup walks a process's page tables: for 24
+    forked workers of 3-5 GB it took about 2 s per sample, so a full-cell run spent the scheduler's
+    whole time measuring. The service's anon counter is one cheap read and covers every process."""
+    for line in cgroup.splitlines():
+        if line.startswith("0::") and line.rstrip().endswith(".service"):
+            path = Path("/sys/fs/cgroup" + line[3:].strip()) / "memory.stat"
+            return path if path.exists() else None
+    return None
+
+
+def _stat_anon(path):
+    try:
+        with open(path) as f:
+            for line in f:
+                if line.startswith("anon "):
+                    return int(line.split()[1])
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
 def _heavy_child(conn, task, databases, keys):
     _initialize(task, databases)
     try:
@@ -202,6 +238,7 @@ class _Heavy:
     """One heavy job in its own forked process, so it can be stopped and rerun alone."""
     def __init__(self, context, task, databases, unit, keys, cost):
         self.unit, self.cost, self.peak, self.started = unit, cost, 0, time.time()
+        self.base = _rss_anon(os.getpid())
         self.conn, child = context.Pipe(duplex=False)
         self.process = context.Process(target=_heavy_child, args=(child, task, databases, keys), daemon=True)
         self.process.start()
@@ -269,6 +306,17 @@ def _budgeted(workers, task, keys, databases, schedule, weight, budget, save=Non
     running, done, following, serial = {}, {}, 0, 0
     context = get_context("fork")
     sampled = 0.0
+    try:
+        with open("/proc/self/cgroup") as f:
+            stat = _service_memory_stat(f.read())
+    except OSError:
+        stat = None
+    def private(unit):
+        # In a service: resident anon above what the parent had when it forked (approximate, cheap).
+        # Elsewhere (tests, small rehearsals): proportional anon from smaps_rollup.
+        if stat:
+            return max(0, _rss_anon(unit.process.pid) - unit.base)
+        return _anon_bytes(unit.process.pid)
     with context.Pool(workers, _initialize, (task, databases)) as reuse:
         try:
             while following < len(keys):
@@ -276,9 +324,12 @@ def _budgeted(workers, task, keys, databases, schedule, weight, budget, save=Non
                     sampled = time.time()
                     heavies = [unit for unit in running.values() if isinstance(unit, _Heavy)]
                     for unit in heavies:
-                        unit.peak = max(unit.peak, _anon_bytes(unit.process.pid))
-                    measured = (_anon_bytes(os.getpid()) + sum(map(_anon_bytes, (p.pid for p in reuse._pool)))
-                                + sum(_anon_bytes(unit.process.pid) for unit in heavies))
+                        unit.peak = max(unit.peak, private(unit))
+                    if stat:
+                        measured = _stat_anon(stat)
+                    else:
+                        measured = (_anon_bytes(os.getpid()) + sum(map(_anon_bytes, (p.pid for p in reuse._pool)))
+                                    + sum(_anon_bytes(unit.process.pid) for unit in heavies))
                     if measured > guard and len(heavies) > 1:
                         k, newest = max(((k, unit) for k, unit in running.items() if isinstance(unit, _Heavy)),
                                         key=lambda item: item[1].started)
@@ -324,7 +375,7 @@ def _budgeted(workers, task, keys, databases, schedule, weight, budget, save=Non
                 for k in ready:
                     unit = running.pop(k)
                     if isinstance(unit, _Heavy):
-                        unit.peak = max(unit.peak, _anon_bytes(unit.process.pid))
+                        unit.peak = max(unit.peak, private(unit))
                         result = unit.get()
                         print(f"heavy job {keys[unit.unit[0]]} estimate {unit.cost/1e9:.1f} GB "
                               f"measured peak {unit.peak/1e9:.1f} GB {time.time()-unit.started:.0f}s",

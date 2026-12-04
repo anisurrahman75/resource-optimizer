@@ -307,6 +307,14 @@ class OrderedTests(unittest.TestCase):
         self.assertEqual(err.getvalue().count("memory guard"), 1)
         self.assertEqual(err.getvalue().count("heavy job"), 2)
 
+    def test_service_memory_stat_only_inside_a_service(self):
+        from parallel_replay import _service_memory_stat
+        here = Path(Path("/proc/self/cgroup").read_text().split("::", 1)[1].strip())
+        self.assertIsNone(_service_memory_stat("0::/user.slice/user-1.slice/session-3.scope\n"))
+        self.assertIsNone(_service_memory_stat("0::/no/such/research@x.service\n"))
+        if here.name.endswith(".service"):
+            self.assertEqual(_service_memory_stat(f"0::{here}\n"), Path("/sys/fs/cgroup")/here.relative_to("/")/"memory.stat")
+
     def test_heavy_job_failure_is_raised(self):
         from parallel_replay import ordered
         def task(key):
