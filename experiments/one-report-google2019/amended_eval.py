@@ -52,7 +52,7 @@ SEQUENCE = (
 
 def load(path, resource, issue_week=ISSUE_WEEK, cells=None):
     """Closed, scored ledger entries issued in the confirmatory week, as stats.compare input."""
-    data = []
+    data, seen = [], set()
     with open(path) as handle:
         for line in handle:
             entry = json.loads(line)
@@ -62,6 +62,10 @@ def load(path, resource, issue_week=ISSUE_WEEK, cells=None):
                 continue
             if entry["resource"] != resource:
                 raise ValueError(f"{path}: {resource} ledger holds a {entry['resource']} entry")
+            key = (entry["cell"], entry["id"])
+            if key in seen:
+                raise ValueError(f"{path}: duplicate entry {key} at issue week {issue_week}")
+            seen.add(key)
             result = {m: Score(**s) for m, s in entry["issued_scores"].items()}
             data.append((entry["cell"], entry["id"], SimpleNamespace(result=result)))
     return data
@@ -95,6 +99,12 @@ def largest_job_sensitivity(data, comparator, method="E"):
 def evaluate(ledgers, per_instance, draws, cells=None):
     """ledgers: {resource: path or None}. Returns the decision record without file digests."""
     loaded = {r: load(p, r, cells=cells) for r, p in ledgers.items() if p}
+    if cells is not None:
+        # A requested cell with no scored entry must stop the decision, never shrink the equal-cell average.
+        for r, data in loaded.items():
+            missing = set(cells) - {c for c, _, _ in data}
+            if missing:
+                raise ValueError(f"{r} ledger has no scored entries for requested cells {sorted(missing)}")
     contrasts, reached = [], True
     for resource, comparator, minimum, needs_capability in SEQUENCE:
         method = METHOD[resource]

@@ -144,6 +144,16 @@ class Sequence(unittest.TestCase):
         with self.assertRaises(ValueError):
             ae.load(path, "memory")
 
+    def test_requested_cells_must_all_be_present_and_unique(self):
+        rows = self.cells("cpu", .2, n=3)
+        path = ledger(self.tmp.name, "z.ndjson", rows)
+        with self.assertRaisesRegex(ValueError, r"requested cells \['f'\]"):
+            ae.evaluate(dict(cpu=path, memory=None), False, 200, cells={"d", "e", "f"})
+        self.assertEqual(ae.evaluate(dict(cpu=path, memory=None), False, 200, cells={"d", "e"})["primary"], "passed")
+        dup = ledger(self.tmp.name, "dup.ndjson", rows + rows[:1])
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            ae.load(dup, "cpu")
+
     def test_largest_job_sensitivity_drops_one_job_per_cell(self):
         rows = self.cells("cpu", .2, n=4)
         rows[0]["issued_scores"]["Autopilot-style"] = score(50.0)  # big job, E saves 98%
