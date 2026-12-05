@@ -713,10 +713,10 @@ def _main(argv):
     scoring = not (a.input_smoke or a.diagnostics_only)
     if a.input and scoring and a.phase=="pilot":
         p.error("observed pilot scoring requires a passed audit and --local-extraction")
-    freeze_sha256 = None
+    freeze_sha256 = freeze_scope = None
     audited_counts = {}
     from protocol import audited
-    from cpu_protocol import check_claim, verify_freeze  # dispatches on the stored freeze: legacy two-resource or CPU scope
+    from cpu_protocol import check_claim, mark_opened, verify_freeze  # dispatches on the stored freeze: legacy two-resource or CPU scope
     if a.phase=="confirm" and scoring:
         if not a.local_extraction or a.manifest:
             raise ValueError("confirmation requires audited local snapshots")
@@ -813,6 +813,8 @@ def _main(argv):
             return
         if a.phase=="confirm":
             jobs.verify(manifest)
+            if freeze_scope == "cpu":
+                mark_opened()
         def publish_diagnostics():
             diag=diagnostics(jobs.items_for,"a" if a.phase=="pilot" else "bcdefgh",a.phase=="pilot",
                              shorter=a.shorter,full_hours=a.full_hours,pdt=a.pdt,each=inspect_each(jobs),spill=scratch)

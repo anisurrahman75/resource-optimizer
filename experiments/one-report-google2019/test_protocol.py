@@ -424,16 +424,14 @@ class ProtocolTest(unittest.TestCase):
             (used/"scorer").write_text("1\n")
             direct("already used",**fd)                         # held lock and right token, but used once
             shutil.rmtree(used)
+            with (results/"confirmation.lock").open("a") as independent:   # same file, own description
+                direct("claim lock",pass_fds=(independent.fileno(),),ONE_REPORT_CONFIRM_TOKEN="lost",
+                       ONE_REPORT_CONFIRM_LOCK_FD=str(independent.fileno()))
             with open(os.devnull) as other:
                 direct("claim lock",pass_fds=(other.fileno(),),ONE_REPORT_CONFIRM_TOKEN="lost",
                        ONE_REPORT_CONFIRM_LOCK_FD=str(other.fileno()))   # a descriptor, but not the lock
         cpu("confirm",error="FileExistsError")
         cpu("confirm","--retry"," ",error="needs a reason")
-        receipt = results/"cpu/extraction-audit-d/passed.json"
-        before = receipt.read_bytes()
-        receipt.write_bytes(before+b" ")
-        cpu("confirm","--retry","same path, new audit",error="retry differs from the first claim")
-        receipt.write_bytes(before)
         holder = subprocess.Popen([sys.executable,"-c","import fcntl,sys,time;f=open(sys.argv[1],'a');"
                                    "fcntl.flock(f,fcntl.LOCK_EX);print('held',flush=True);time.sleep(120)",
                                    results/"confirmation.lock"],stdout=subprocess.PIPE,text=True)
@@ -450,16 +448,34 @@ class ProtocolTest(unittest.TestCase):
         cpu("confirm","--retry","fixture snapshot drift",error="audit hashes differ")
         extra.unlink()
         self.assertEqual(len((results/"confirmation.claim").read_text().splitlines()),1)
-        # A replay that fails inside the attempt keeps its evidence, hashed, under confirmation-failed-N.
+        # An abruptly killed attempt is swept into hashed evidence by the next retry.
+        abandoned = results/".confirm-attempt-1"
+        abandoned.mkdir(mode=0o700)
+        (abandoned/"partial.ndjson").write_text("x\n")
+        # A corrected receipt may be rebound while no attempt has opened outcomes. This attempt then fails
+        # inside the replay, after opening, and keeps its evidence, hashed, under confirmation-failed-N.
+        receipt = results/"cpu/extraction-audit-d/passed.json"
+        before = receipt.read_bytes()
+        receipt.write_bytes(before+b" ")
         cpu("confirm","--retry","fixture worker failure",error="must be positive",ONE_REPORT_WORKERS="0")
+        swept = json.loads((results/"confirmation-failed-1/attempt.json").read_text())
+        self.assertIn("abandoned",swept["error"])
+        self.assertEqual(swept["files"],{"partial.ndjson":sha(results/"confirmation-failed-1/partial.ndjson")})
+        entries = [json.loads(x) for x in (results/"confirmation.claim").read_text().splitlines()]
+        self.assertEqual([e["rebound_inputs"] for e in entries[1:]],[True])
         failed = results/"confirmation-failed-2"
+        self.assertTrue((failed/"opened").exists())
         self.assertEqual(oct(failed.stat().st_mode & 0o777),"0o700")
         evidence = json.loads((failed/"attempt.json").read_text())
         self.assertTrue({"scorer","confirmation/cpu/issues.ndjson"} <= set(evidence["files"]))
         for name,value in evidence["files"].items():
             self.assertEqual(sha(failed/name),value)
         self.assertFalse((results/"confirmation").exists())
+        receipt.write_bytes(before)
+        cpu("confirm","--retry","original receipt",error="after outcomes were opened")
+        receipt.write_bytes(before+b" ")
         cpu("confirm","--retry","fixture interruption")
+        receipt.write_bytes(before)
         cpu("confirm","--retry","again",error="FileExistsError")  # published: never again
         cpu("confirm",error="FileExistsError")
         direct("only through cpu_protocol.py confirm")
@@ -487,4 +503,5 @@ class ProtocolTest(unittest.TestCase):
         shutil.rmtree(out)
         freeze.unlink()
         (results/"confirmation.claim").unlink()
+        shutil.rmtree(results/"confirmation-failed-1")
         shutil.rmtree(results/"confirmation-failed-2")

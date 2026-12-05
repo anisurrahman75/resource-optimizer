@@ -190,6 +190,25 @@ def write_claims(entries, first):
             os.link(staged, CLAIM)  # FileExistsError: outcomes were already opened once
         else:
             os.replace(staged, CLAIM)
+    directory = os.open(RESULTS, os.O_RDONLY)
+    try:
+        os.fsync(directory)  # the claim's directory entry is durable before any scoring starts
+    finally:
+        os.close(directory)
+
+
+def preserve(work, attempt, error):
+    """Keep a failed or abandoned attempt as evidence: hash its files, then move it out of the way."""
+    if not (work/"attempt.json").exists():
+        writejson(work/"attempt.json", dict(attempt=attempt, error=error,
+                  files=protocol.hashes(work, [p for p in work.rglob("*") if p.is_file()])))
+    work.rename(RESULTS/f"confirmation-failed-{attempt}")
+
+
+def opened_attempts():
+    """Attempts whose scorer verified its inputs and went on to open outcomes."""
+    return sorted(int(d.name.rsplit("-", 1)[1]) for d in RESULTS.glob("confirmation-failed-*")
+                  if (d/"opened").exists())
 
 
 def claim(freeze_digest, retry, token):
@@ -205,11 +224,15 @@ def claim(freeze_digest, retry, token):
     for cell in SCORED_CELLS:
         protocol.audited(cell)
     inputs = audit_digests()
-    if any(e.get("freeze_sha256") != freeze_digest or e.get("inputs") != inputs for e in earlier):
-        raise ValueError("retry differs from the first claim: freeze or b-h audit receipts changed")
+    if any(e.get("freeze_sha256") != freeze_digest for e in earlier):
+        raise ValueError("retry differs from the first claim: the freeze changed")
+    # Corrected receipts may replace earlier ones only while no attempt has opened outcomes.
+    rebound = bool(earlier) and inputs != earlier[-1]["inputs"]
+    if rebound and opened_attempts():
+        raise ValueError("retry differs from the claim: b-h audit receipts changed after outcomes were opened")
     attempt = len(earlier) + 1
     entry = dict(utc=datetime.now(timezone.utc).isoformat(), attempt=attempt, freeze_sha256=freeze_digest,
-                 retry=retry, inputs=inputs, token_sha256=token_digest(token))
+                 retry=retry, inputs=inputs, rebound_inputs=rebound, token_sha256=token_digest(token))
     write_claims(earlier + [entry], first=retry is None)
     return attempt
 
@@ -220,20 +243,22 @@ def check_claim():
     if (not token or not entries or entries[-1].get("token_sha256") != token_digest(token)
             or CONFIRMATION.exists()):
         raise ValueError("CPU-scope confirmation scores only through cpu_protocol.py confirm")
+    refused = "CPU-scope confirmation scores only while holding the inherited claim lock"
     try:
-        held = os.fstat(int(os.environ[LOCK_FD]))
+        fd = int(os.environ[LOCK_FD])
+        held = os.fstat(fd)
     except (KeyError, ValueError, OSError):
-        raise ValueError("CPU-scope confirmation scores only while holding the inherited claim lock") from None
+        raise ValueError(refused) from None
     if (held.st_dev, held.st_ino) != (os.stat(LOCK).st_dev, os.stat(LOCK).st_ino):
-        raise ValueError("CPU-scope confirmation scores only while holding the inherited claim lock")
-    with LOCK.open("a") as probe:
-        try:
-            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            pass  # held, and this process now shares the holding descriptor
-        else:
-            fcntl.flock(probe, fcntl.LOCK_UN)
-            raise ValueError("CPU-scope confirmation scores only while holding the inherited claim lock")
+        raise ValueError(refused)
+    try:
+        # Succeeds only if this descriptor's open file description holds the lock (or nobody does);
+        # an independently opened descriptor is refused while another process holds it.
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise ValueError(refused) from None
+    # Forked workers close their copy, so orphaned pool workers cannot keep the lock after the scorer dies.
+    os.register_at_fork(after_in_child=lambda: os.close(fd))
     if entries[-1]["inputs"] != audit_digests():
         raise ValueError("b-h audit receipts changed after the claim")
     try:
@@ -245,6 +270,12 @@ def check_claim():
         raise ValueError("the claimed attempt directory is missing") from None
 
 
+def mark_opened():
+    """run.py calls this after verifying its inputs and before scoring: from here outcomes are open."""
+    with (attempt_dir(claims()[-1]["attempt"])/"opened").open("x") as f:
+        f.write(datetime.now(timezone.utc).isoformat() + "\n")
+
+
 def confirm(retry=None):
     freeze_digest, scope = verify_freeze()
     if scope != "cpu":
@@ -254,6 +285,8 @@ def confirm(retry=None):
     with exclusive() as lock:
         if CONFIRMATION.exists():
             raise FileExistsError(CONFIRMATION)
+        for left in sorted(RESULTS.glob(".confirm-attempt-*")):  # killed before its handler ran
+            preserve(left, int(left.name.rsplit("-", 1)[1]), "abandoned: the confirming process ended abruptly")
         token = secrets.token_hex(32)
         attempt = claim(freeze_digest, retry, token)
         # Not a temporary directory: a failed attempt keeps its journals as evidence. Owner-only.
@@ -285,14 +318,11 @@ def confirm(retry=None):
                       sequence=[(c["contrast"], c["status"]) for c in decisions["contrasts"]],
                       files=protocol.hashes(out, files)))
         except BaseException as error:
-            try:
-                writejson(work/"attempt.json", dict(attempt=attempt, error=repr(error),
-                          files=protocol.hashes(work, [p for p in work.rglob("*") if p.is_file()])))
-            finally:
-                work.rename(RESULTS/f"confirmation-failed-{attempt}")
+            preserve(work, attempt, repr(error))
             raise
         out.rename(CONFIRMATION)
-        (work/"scorer").unlink()
+        for marker in ("scorer", "opened"):
+            (work/marker).unlink()
         work.rmdir()
     return CONFIRMATION
 
