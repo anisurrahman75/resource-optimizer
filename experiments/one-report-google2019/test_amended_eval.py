@@ -20,7 +20,7 @@ def score(r, hits=0, v=0.0, changes=0):
 def entry(resource, cell, ident, e, base, issue_week=ae.ISSUE_WEEK, comparators=COMPARATORS, grid_e=None):
     # CPU tests the locked E-class rule; E (the grid selector) differs only when grid_e is given.
     scores = {"E": grid_e or e, "E-class": e, **{c: base for c in comparators}}
-    return dict(resource=resource, cell=cell, id=ident, issue=time_at(issue_week),
+    return dict(resource=resource, cell=cell, id=ident, issue=time_at(issue_week), disposition="closed",
                 scores=scores, issued_scores=scores)
 
 
@@ -137,9 +137,20 @@ class Sequence(unittest.TestCase):
     def test_load_filters_week_cells_and_resource(self):
         rows = self.cells("cpu", .2, n=3)
         rows.append(entry("cpu", "d", 99, score(1), score(1), issue_week=2))
-        rows.append(dict(entry("cpu", "d", 98, score(1), score(1)), scores={}))
+        # Matured eligibility decides, not the close-time vector: a straddling window can flip either way.
+        rows.append(dict(entry("cpu", "d", 98, score(1), score(1)), scores={}))   # eligible only at maturity
+        rows.append(dict(entry("cpu", "d", 97, score(1), score(1)), disposition="attrition",
+                         issued_scores={}))                                       # attrited, close vector kept
         path = ledger(self.tmp.name, "x.ndjson", rows)
-        self.assertEqual(len(ae.load(path, "cpu")), 6)
+        self.assertEqual(len(ae.load(path, "cpu")), 7)
+        self.assertIn(98, {i for _, i, _ in ae.load(path, "cpu")})
+        broken = ledger(self.tmp.name, "b.ndjson", rows + [dict(entry("cpu", "e", 96, score(1), score(1)),
+                                                                issued_scores={})])
+        with self.assertRaisesRegex(ValueError, "no matured scores"):
+            ae.load(broken, "cpu")
+        attrited_twice = ledger(self.tmp.name, "a.ndjson", rows + [rows[-1]])
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            ae.load(attrited_twice, "cpu")
         self.assertEqual({c for c, _, _ in ae.load(path, "cpu", cells={"e"})}, {"e"})
         with self.assertRaises(ValueError):
             ae.load(path, "memory")
@@ -164,6 +175,9 @@ class Sequence(unittest.TestCase):
         trimmed = ae.largest_job_sensitivity(data, "Autopilot-style")
         self.assertGreater(full[0], trimmed[0])
         self.assertAlmostEqual(float(trimmed[0]), .2)
+        single = [r for r in data if r[0] == "e" or r[1] == 0]   # cell d keeps one job
+        self.assertEqual(ae.largest_job_sensitivity(single, "Autopilot-style"),
+                         dict(undefined=True, emptied_cells=["d"]))
 
 
 if __name__ == "__main__":

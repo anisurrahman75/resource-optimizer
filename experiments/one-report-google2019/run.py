@@ -716,11 +716,15 @@ def _main(argv):
     freeze_sha256 = None
     audited_counts = {}
     from protocol import audited
-    from cpu_protocol import verify_freeze  # dispatches on the stored freeze: legacy two-resource or CPU scope
+    from cpu_protocol import check_claim, verify_freeze  # dispatches on the stored freeze: legacy two-resource or CPU scope
     if a.phase=="confirm" and scoring:
         if not a.local_extraction or a.manifest:
             raise ValueError("confirmation requires audited local snapshots")
         freeze_sha256, freeze_scope = verify_freeze()
+        if freeze_scope == "cpu":
+            if a.pdt or a.shorter or a.full_hours or os.environ.get("ONE_REPORT_CHECKPOINT"):
+                p.error("CPU-scope confirmation scores the registered settings only, without a checkpoint")
+            check_claim()
         if a.draws!=10000:
             p.error("confirmation requires the registered 10000 paired draws")
     local_cells = {}

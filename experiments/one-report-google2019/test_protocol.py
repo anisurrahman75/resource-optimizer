@@ -366,6 +366,9 @@ class ProtocolTest(unittest.TestCase):
         devrec.write_text("2026-12-05 cell a inspected; E-class locked before b-c\n")
         freeze = results/"protocol-freeze.json"
         cpu("confirm",error="requires a protocol freeze")
+        undated = root/"research/undated.md"
+        undated.write_text("tried things\n")
+        cpu("freeze","--approved-amendment-sha256",sha(amendment),"--development-record",undated,error="dated log")
         cpu("freeze","--approved-amendment-sha256","0"*64,"--development-record",devrec,error="amendment SHA-256")
         cpu("freeze","--approved-amendment-sha256",sha(amendment),"--development-record",devrec,
             resource="memory",error="ONE_REPORT_RESOURCE=cpu")
@@ -393,13 +396,50 @@ class ProtocolTest(unittest.TestCase):
         freeze.write_bytes(record.replace(b'"dirty":', b'"altered":'))
         cpu("confirm",error="record hash differs")
         freeze.write_bytes(record)
-        # An interrupted confirmation leaves its claim: repeating needs a stated reason.
+        snapshots = [root/".state"/json.loads((results/"cpu"/f"extraction-audit-{c}/passed.json").read_text())["snapshot"]
+                     for c in "bcdefgh"]
+        def direct(error, **extra):
+            result = subprocess.run([sys.executable,"-B","run.py","--phase","confirm","--local-extraction",*snapshots,
+                                     "--out",root/"direct"],cwd=exp,env=dict(env,ONE_REPORT_RESOURCE="cpu",**extra),
+                                    capture_output=True,text=True)
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn(error,result.stderr)
+            self.assertFalse((root/"direct").exists())
+        direct("only through cpu_protocol.py confirm")
         cpu("confirm","--retry","nothing to repeat",error="unpublished claim")
-        (results/"confirmation.claim").write_text("{}\n")
+        # An interrupted confirmation leaves its claim: repeating needs a stated reason and the same inputs.
+        subprocess.run([sys.executable,"-B","-c","import cpu_protocol as c; c.claim(c.verify_freeze()[0],None,'lost')"],
+                       cwd=exp,env=dict(env,ONE_REPORT_RESOURCE="cpu"),check=True)
+        direct("only through cpu_protocol.py confirm",ONE_REPORT_CONFIRM_TOKEN="guess")
+        direct("claim lock",ONE_REPORT_CONFIRM_TOKEN="lost")   # the claim's token, but nobody holds the lock
         cpu("confirm",error="FileExistsError")
+        cpu("confirm","--retry"," ",error="needs a reason")
+        receipt = results/"cpu/extraction-audit-d/passed.json"
+        before = receipt.read_bytes()
+        receipt.write_bytes(before+b" ")
+        cpu("confirm","--retry","same path, new audit",error="retry differs from the first claim")
+        receipt.write_bytes(before)
+        holder = subprocess.Popen([sys.executable,"-c","import fcntl,sys,time;f=open(sys.argv[1],'a');"
+                                   "fcntl.flock(f,fcntl.LOCK_EX);print('held',flush=True);time.sleep(120)",
+                                   results/"confirmation.lock"],stdout=subprocess.PIPE,text=True)
+        try:
+            self.assertEqual(holder.stdout.readline().strip(),"held")
+            cpu("confirm","--retry","overlap",error="in progress")
+        finally:
+            holder.kill()
+            holder.wait()
+            holder.stdout.close()
+        # A replay that fails inside the attempt keeps its evidence under confirmation-failed-N.
+        extra = snapshots[2]/"usage/extra.parquet"
+        extra.touch()
+        cpu("confirm","--retry","fixture snapshot drift",error="audit hashes differ")
+        extra.unlink()
+        self.assertTrue((results/"confirmation-failed-2").is_dir())   # failed at input audit: no outputs yet
+        self.assertFalse((results/"confirmation").exists())
         cpu("confirm","--retry","fixture interruption")
         cpu("confirm","--retry","again",error="FileExistsError")  # published: never again
         cpu("confirm",error="FileExistsError")
+        direct("only through cpu_protocol.py confirm")
         out = results/"confirmation"
         summary = json.loads((out/"confirmation.json").read_text())
         decisions = json.loads((out/"decisions.json").read_text())
@@ -411,7 +451,17 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(status["cpu/E-class-Autopilot-style-instance"],"not_applicable")
         self.assertEqual(status["memory/E-Autopilot-style"],"not_applicable")
         self.assertEqual(summary["primary"],status["cpu/E-class-Autopilot-style"])
-        self.assertEqual(len((results/"confirmation.claim").read_text().splitlines()),2)
+        self.assertEqual(len((results/"confirmation.claim").read_text().splitlines()),3)
+        self.assertEqual(summary["attempt"],3)
+        # Every published file is bound, journals and diagnostics included.
+        listed = summary["files"]
+        self.assertEqual(set(listed),{str(p.relative_to(out)) for p in out.rglob("*")
+                                      if p.is_file() and p.name!="confirmation.json"})
+        self.assertTrue({"cpu/diagnostics.json","cpu/issues.ndjson","cpu/closes.ndjson"} <= set(listed))
+        for name,value in listed.items():
+            self.assertEqual(sha(out/name),value)
+        self.assertFalse(list(results.glob(".confirm-attempt-*")))
         shutil.rmtree(out)
         freeze.unlink()
         (results/"confirmation.claim").unlink()
+        shutil.rmtree(results/"confirmation-failed-2")

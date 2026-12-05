@@ -56,9 +56,7 @@ def load(path, resource, issue_week=ISSUE_WEEK, cells=None):
     with open(path) as handle:
         for line in handle:
             entry = json.loads(line)
-            if not entry["scores"] or entry["issue"] != time_at(issue_week):
-                continue
-            if cells is not None and entry["cell"] not in cells:
+            if entry["issue"] != time_at(issue_week):
                 continue
             if entry["resource"] != resource:
                 raise ValueError(f"{path}: {resource} ledger holds a {entry['resource']} entry")
@@ -66,6 +64,14 @@ def load(path, resource, issue_week=ISSUE_WEEK, cells=None):
             if key in seen:
                 raise ValueError(f"{path}: duplicate entry {key} at issue week {issue_week}")
             seen.add(key)
+            # The cohort is matured eligibility (stats.report: records with a matured result), not the
+            # close-time feedback vector "scores": a straddling window can differ in either direction.
+            if entry["disposition"] != "closed":
+                continue
+            if not entry["issued_scores"]:
+                raise ValueError(f"{path}: closed entry {key} has no matured scores")
+            if cells is not None and entry["cell"] not in cells:
+                continue
             result = {m: Score(**s) for m, s in entry["issued_scores"].items()}
             data.append((entry["cell"], entry["id"], SimpleNamespace(result=result)))
     return data
@@ -93,7 +99,10 @@ def largest_job_sensitivity(data, comparator, method="E"):
     for cell, ident, rec in data:
         groups[cell].append(stats.paired_vector(rec.result[method], rec.result[comparator]))
     trimmed = {c: sorted(rows, key=lambda row: row[1])[:-1] for c, rows in groups.items()}
-    return stats.estimate({c: rows for c, rows in trimmed.items() if rows})
+    emptied = sorted(c for c, rows in trimmed.items() if not rows)
+    if emptied:  # a fixed-cell average with a missing cell is undefined, not a smaller average
+        return dict(undefined=True, emptied_cells=emptied)
+    return stats.estimate(trimmed)
 
 
 def evaluate(ledgers, per_instance, draws, cells=None):
