@@ -9,6 +9,7 @@ from spool import Spool
 from parallel_replay import Callback, Checkpoint, ordered, use_checkpoint
 from diagnostics import diagnostics, scaling, write_diagnostics
 from stats import transitions
+from fractions import Fraction
 from functools import cache
 from math import log
 from hashlib import sha256
@@ -267,9 +268,58 @@ def inspect_each(jobs):
     return each
 
 
+def encode_vectors(vectors, profile):
+    """Exact, JSON-safe form of grid vectors: [numerator, denominator, cost] in grid order."""
+    out = []
+    for v in vectors:
+        row = []
+        for p in profile.grid:
+            f, cost = v[p]
+            if type(f) is not Fraction or type(cost) is not float:
+                raise TypeError(f"unexpected vector types {type(f).__name__}, {type(cost).__name__}")
+            row.append([f.numerator, f.denominator, cost])
+        out.append(row)
+    return out
+
+
+def decode_vectors(rows, profile):
+    return [{p: (Fraction(n, d), float(c)) for p, (n, d, c) in zip(profile.grid, row, strict=True)} for row in rows]
+
+
+def reduce_fit(parts, profile):
+    """Combine per-cell training contributions (fit cells in order) exactly as _replay_cohort's single pass does
+    for a cell-pooled profile: one average over every vector, one choice, one spread over every feature pair."""
+    if profile.prior_pool != "cell":
+        raise ValueError("staged fitting supports the cell-pooled prior only")
+    dev, xs, counts = [], [], {}
+    for part in parts:
+        if part["profile"] != profile.name or part["grid"] != [list(p) for p in profile.grid]:
+            raise ValueError("fit contribution has a different profile or grid")
+        counts.update(part["counts"])
+        dev.extend(decode_vectors(part["dev"], profile))
+        xs.extend(tuple(x) for x in part["xs"])
+    if not all(counts.values()):
+        raise ValueError(f"Empty required development stratum {counts}; record a protocol decision")
+    if not xs:
+        raise ValueError("No evaluable monolithic development week")
+    prior = average(dev)
+    pooled, _ = choose(prior, profile=profile)
+    return dict(profile=profile.name, grid=[list(p) for p in profile.grid], counts=counts,
+                prior=encode_vectors([prior], profile)[0], pooled=profile.grid.index(pooled),
+                spread=[pstdev(a) for a in zip(*xs)])
+
+
 def _replay_cohort(jobs, profiles, fit_cells, evaluation_cells, parity, archive, issue_archive,
-                  development, pdt, shorter, full_hours, compact=False, memory_jobs=None, fixed_score=None):
+                  development, pdt, shorter, full_hours, compact=False, memory_jobs=None, fixed_score=None,
+                  stage=None, fit=None):
+    """stage="fit-contribution" returns the fit cells' training contributions (for reduce_fit); fit=<reduce_fit
+    output> skips training and replays the evaluation cells from that fit. Both need one cell-pooled profile."""
     joint = memory_jobs is not None
+    if (stage is not None or fit is not None) and (len(profiles) != 1 or joint or compact or parity is not None
+                                                  or profiles[0].prior_pool != "cell"):
+        raise ValueError("staged replay supports one cell-pooled profile without splits")
+    if stage not in (None, "fit-contribution") or (stage and fit is not None):
+        raise ValueError(f"invalid staged replay request {stage!r}")
     @cache
     def forecast_profile(p):
         return replace(PROFILES[p.name],bandwidth=p.bandwidth,recent_shift=p.recent_shift,
@@ -321,76 +371,91 @@ def _replay_cohort(jobs, profiles, fit_cells, evaluation_cells, parity, archive,
         return tuple(bank.job(*key) if hasattr(bank, "job") else bank[key]
                      for bank in banks if bank is not None)
 
-    xs = []
-    counts = {}
-    training_cells = dict.fromkeys((*fit_cells, *evaluation_cells)) if any(
-        p.prior_pool != "cell" for p in profiles) else fit_cells
-    for cell in training_cells:
-        counts[cell] = 0
-        include = (lambda i:i%2==0) if cell=="a" else None
-        def train(arms, runs, counts, xs):
-            histories = [history(job,0) for job in arms]
-            starts = [initial(job,time_at(1)) for job in arms]
-            if None in starts or not all(h.usable for h in histories):
-                return
-            truths = [outcome(job,1) for job in arms]
-            if not all(t.covered and t.peaks for t in truths):
-                return
-            counts[cell] += 1
-            @cache
-            def training_fit(arm,shape):
-                fc = Forecast(histories[arm],time_at(1),"America/Los_Angeles" if pdt else ZONES[cell],shape)
-                return fc,evaluator(fc,truths[arm],joint)
+    if fit is None:
+        xs = []
+        counts = {}
+        training_cells = dict.fromkeys((*fit_cells, *evaluation_cells)) if any(
+            p.prior_pool != "cell" for p in profiles) else fit_cells
+        for cell in training_cells:
+            counts[cell] = 0
+            include = (lambda i:i%2==0) if cell=="a" else None
+            def train(arms, runs, counts, xs):
+                histories = [history(job,0) for job in arms]
+                starts = [initial(job,time_at(1)) for job in arms]
+                if None in starts or not all(h.usable for h in histories):
+                    return
+                truths = [outcome(job,1) for job in arms]
+                if not all(t.covered and t.peaks for t in truths):
+                    return
+                counts[cell] += 1
+                @cache
+                def training_fit(arm,shape):
+                    fc = Forecast(histories[arm],time_at(1),"America/Los_Angeles" if pdt else ZONES[cell],shape)
+                    return fc,evaluator(fc,truths[arm],joint)
 
-            for index,run in enumerate(runs):
-                arm = index if joint else 0
-                job,start = arms[arm],starts[arm]
-                profile = run.profile
-                if cell not in fit_cells and profile.prior_pool == "cell":
-                    continue
-                f,evaluate = training_fit(arm,forecast_profile(profile))
-                vector = {p:evaluate(f.schedule(p),start,profile).pair for p in profile.grid}
+                for index,run in enumerate(runs):
+                    arm = index if joint else 0
+                    job,start = arms[arm],starts[arm]
+                    profile = run.profile
+                    if cell not in fit_cells and profile.prior_pool == "cell":
+                        continue
+                    f,evaluate = training_fit(arm,forecast_profile(profile))
+                    vector = {p:evaluate(f.schedule(p),start,profile).pair for p in profile.grid}
+                    if cell in fit_cells:
+                        run.dev.append(vector)
+                    if profile.prior_pool != "cell":
+                        run.groups[cell,None].append(vector)
+                        group = prior_group(job,profile.prior_pool,time_at(1))
+                        if group is not None:
+                            run.groups[cell,group].append(vector)
                 if cell in fit_cells:
-                    run.dev.append(vector)
-                if profile.prior_pool != "cell":
-                    run.groups[cell,None].append(vector)
-                    group = prior_group(job,profile.prior_pool,time_at(1))
-                    if group is not None:
-                        run.groups[cell,group].append(vector)
-            if cell in fit_cells:
-                xs.append(tuple(x for h in histories for x in (log(h.scale),log(h.exposure))))
-        if workers == 1:
-            for _, arms in paired_items(cell, include):
-                train(arms, runs, counts, xs)
-        else:
-            def train_one(key):
-                partial = [PolicyRun(run.profile) for run in runs]
-                count, features = {cell: 0}, []
-                train(load_arms(key), partial, count, features)
-                return count[cell], features, [(r.dev, r.groups) for r in partial]
+                    xs.append(tuple(x for h in histories for x in (log(h.scale),log(h.exposure))))
+            if workers == 1:
+                for _, arms in paired_items(cell, include):
+                    train(arms, runs, counts, xs)
+            else:
+                def train_one(key):
+                    partial = [PolicyRun(run.profile) for run in runs]
+                    count, features = {cell: 0}, []
+                    train(load_arms(key), partial, count, features)
+                    return count[cell], features, [(r.dev, r.groups) for r in partial]
 
-            for count, features, updates in ordered(workers, train_one, pass_keys(cell, include), banks, weight):
-                counts[cell] += count
-                xs.extend(features)
-                for run, (dev, groups) in zip(runs, updates):
-                    run.dev.extend(dev)
-                    for key, vectors in groups.items():
-                        run.groups[key].extend(vectors)
-    if development is not None:
-        development.update(counts)
-    if compact and not all(counts.values()):
-        return [(None,[],[]) for run in runs]
-    if fit_cells != "a" and not all(counts.values()):
-        raise ValueError(f"Empty required development stratum {counts}; record a protocol decision")
-    if not xs:
-        raise ValueError("No evaluable monolithic development week")
-    for run in runs:
-        run.prior = average(run.dev)
-        run.groups = {key:average(v) for key,v in run.groups.items()
-                      if key[1] is None or len(v) >= run.profile.min_collections}
-        run.dev.clear()
-        run.pooled, _ = choose(run.prior, profile=run.profile)
-    spread = [pstdev(a) for a in zip(*xs)]
+                for count, features, updates in ordered(workers, train_one, pass_keys(cell, include), banks, weight):
+                    counts[cell] += count
+                    xs.extend(features)
+                    for run, (dev, groups) in zip(runs, updates):
+                        run.dev.extend(dev)
+                        for key, vectors in groups.items():
+                            run.groups[key].extend(vectors)
+        if stage == "fit-contribution":
+            run = runs[0]
+            return dict(profile=run.profile.name, grid=[list(p) for p in run.profile.grid], counts=counts,
+                        dev=encode_vectors(run.dev, run.profile), xs=[list(x) for x in xs])
+        if development is not None:
+            development.update(counts)
+        if compact and not all(counts.values()):
+            return [(None,[],[]) for run in runs]
+        if fit_cells != "a" and not all(counts.values()):
+            raise ValueError(f"Empty required development stratum {counts}; record a protocol decision")
+        if not xs:
+            raise ValueError("No evaluable monolithic development week")
+        for run in runs:
+            run.prior = average(run.dev)
+            run.groups = {key:average(v) for key,v in run.groups.items()
+                          if key[1] is None or len(v) >= run.profile.min_collections}
+            run.dev.clear()
+            run.pooled, _ = choose(run.prior, profile=run.profile)
+        spread = [pstdev(a) for a in zip(*xs)]
+    else:
+        run = runs[0]
+        if fit["profile"] != run.profile.name or fit["grid"] != [list(p) for p in run.profile.grid]:
+            raise ValueError("fit has a different profile or grid")
+        run.prior = decode_vectors([fit["prior"]], run.profile)[0]
+        run.pooled = run.profile.grid[fit["pooled"]]
+        run.groups = {}
+        spread = list(fit["spread"])
+        if development is not None:
+            development.update(fit["counts"])
     for cell in evaluation_cells:
         for run in runs:
             run.prev = {}
