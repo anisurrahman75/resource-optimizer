@@ -384,6 +384,29 @@ class Review(unittest.TestCase):
         self.assertEqual(r['equal_collection_n'],1)
         self.assertEqual(r['upper'],[0,0,0])
 
+    def test_parallel_bootstrap_matches_sequential(self):
+        import os, random
+        from types import SimpleNamespace
+        from unittest import mock
+        from policies import Score
+        rng=random.Random(7)
+        data=[]
+        for cell,n in (('a',40),('b',3),('c',11)):
+            for i in range(n):
+                def s():
+                    return Score(rng.uniform(1,9),rng.randrange(5),20,rng.uniform(0,1),20,rng.randrange(4),1,0)
+                data.append((cell,i,SimpleNamespace(result={'E':s(),'P':s(),'Q-grid':s()},
+                                                    metrics={'family':i%5})))
+        calls=[dict(baseline='P'),dict(baseline='P',family=True),
+               dict(baseline='E',method='Q-grid',denominator='P'),dict(baseline='P',fixed_cells=('a','b','c','d'))]
+        for kwargs in calls:
+            with mock.patch.dict(os.environ,{'ONE_REPORT_WORKERS':'1'}):
+                one=compare(data,draws=257,**kwargs)
+            with mock.patch.dict(os.environ,{'ONE_REPORT_WORKERS':'3'}):
+                many=compare(data,draws=257,**kwargs)
+            self.assertEqual(one,many)
+            self.assertEqual(repr(one),repr(many))
+
     def test_absent_metadata(self):
         from spool import Spool
         from contextlib import closing

@@ -7,6 +7,8 @@ from trace import HOUR
 import hashlib
 import json
 import math
+import multiprocessing
+import os
 from pathlib import Path
 import platform
 import random
@@ -67,6 +69,68 @@ def gate_decision(point, interval, lower, upper, primary, profile=PROFILE):
     return "passed"
 
 
+def _draws(units, first, last):
+    """Bootstrap draws first..last-1 of the stream seeded with SEED.
+
+    Every draw takes len(v) values from the generator for each cell whatever it resamples
+    (random.choices makes one random() call per pick), so draws before `first` are skipped by
+    repeating their picks without scoring them. Any split of the draws gives the same samples.
+    """
+    rng = random.Random(SEED)
+    small_cells = {c:{} for c,v in units.items() if len(v)<=4}
+    undefined=dict.fromkeys(units,0)
+    samples=[]
+    for n in range(last):
+        if n < first:
+            for v in units.values():
+                rng.choices(v,k=len(v))
+            continue
+        cells=[]
+        for c,v in units.items():
+            if c in small_cells:
+                indices = tuple(rng.choices(range(len(v)),k=len(v)))
+                cache = small_cells[c]
+                if indices not in cache:
+                    cache[indices] = cell_stats([row for i in indices for row in v[i]])
+                draw = cache[indices]
+            else:
+                draw = cell_stats([row for cluster in rng.choices(v,k=len(v)) for row in cluster])
+            undefined[c] += draw[0] is None
+            cells.append(draw)
+        samples.append(combine(cells))
+    return samples,undefined
+
+
+_UNITS = None
+
+
+def _draw_range(first, last):
+    return _draws(_UNITS, first, last)
+
+
+def _bootstrap(units, groups, draws):
+    """Run the draws on ONE_REPORT_WORKERS forked processes in contiguous blocks, in order."""
+    workers = min(int(os.environ.get("ONE_REPORT_WORKERS", "1")), draws)
+    if workers > 1 and draws >= 200 and not multiprocessing.current_process().daemon:
+        global _UNITS
+        _UNITS = units
+        bounds = [draws*k//workers for k in range(workers+1)]
+        try:
+            with multiprocessing.get_context("fork").Pool(workers) as pool:
+                parts = pool.starmap(_draw_range, zip(bounds, bounds[1:]))
+        finally:
+            _UNITS = None
+    else:
+        parts = [_draws(units, 0, draws)]
+    undefined=dict.fromkeys(groups,0)
+    samples=[]
+    for part,missing in parts:
+        samples.extend(part)
+        for c,n in missing.items():
+            undefined[c] += n
+    return samples,undefined
+
+
 def compare(data, baseline, draws, method="E", denominator=None, family=False, fixed_cells=(), close_time=False, profile=PROFILE):
     groups = defaultdict(list)
     clusters = defaultdict(lambda:defaultdict(list))
@@ -85,25 +149,8 @@ def compare(data, baseline, draws, method="E", denominator=None, family=False, f
                        map(sum,zip(*v)) if v else [0]*(9+bool(denominator)))) for c,v in groups.items()}
     per_cell={c:cell_stats(v) for c,v in groups.items()}
     point=combine(per_cell.values())
-    rng = random.Random(SEED)
     units={c:list(by_id.values()) for c,by_id in clusters.items()}
-    small_cells = {c:{} for c,v in units.items() if len(v)<=4}
-    undefined=dict.fromkeys(groups,0)
-    samples=[]
-    for _ in range(draws):
-        cells=[]
-        for c,v in units.items():
-            if c in small_cells:
-                indices = tuple(rng.choices(range(len(v)),k=len(v)))
-                cache = small_cells[c]
-                if indices not in cache:
-                    cache[indices] = cell_stats([row for i in indices for row in v[i]])
-                draw = cache[indices]
-            else:
-                draw = cell_stats([row for cluster in rng.choices(v,k=len(v)) for row in cluster])
-            undefined[c] += draw[0] is None
-            cells.append(draw)
-        samples.append(combine(cells))
+    samples,undefined=_bootstrap(units,groups,draws)
     axes=list(zip(*samples))
     ci=interval(axes[0]) if None not in axes[0] and point[0] is not None else None
     upper=[quantile(x,.95) if None not in x else None for x in axes[1:]]
