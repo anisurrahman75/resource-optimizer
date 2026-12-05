@@ -370,6 +370,26 @@ class OrderedTests(unittest.TestCase):
                         Checkpoint(path, {"run": 2})
 
 class DiagnosticsTests(unittest.TestCase):
+    def test_spilled_diagnostics_write_the_same_file(self):
+        from diagnostics import diagnostics, SpilledJobs, write_diagnostics
+        from stats import writejson
+        with TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            jobs = Spool(tmp/"rows.db", iter(fixture(17)))
+            with closing(jobs.db):
+                memory = diagnostics(jobs.items_for, "a", True)
+                for env in (dict(ONE_REPORT_WORKERS="1"), dict(ONE_REPORT_WORKERS="3")):
+                    with self.subTest(**env), patch.dict(os.environ, env):
+                        spilled = diagnostics(jobs.items_for, "a", True, each=run.inspect_each(jobs), spill=tmp)
+                        self.assertIsInstance(spilled["a"]["jobs"], SpilledJobs)
+                        self.assertEqual(len(spilled["a"]["jobs"]), len(memory["a"]["jobs"]))
+                        for diag in (memory, spilled):
+                            diag["a"]["extra"] = [1.5, {"x": None}]
+                        writejson(tmp/"memory.json", memory)
+                        write_diagnostics(tmp/"spilled.json", spilled)
+                        self.assertEqual((tmp/"spilled.json").read_bytes(), (tmp/"memory.json").read_bytes())
+                        self.assertEqual(dict(spilled["a"]["jobs"]), memory["a"]["jobs"])
+
     def test_parallel_inspection_matches_serial(self):
         from diagnostics import diagnostics
         with TemporaryDirectory() as tmp:

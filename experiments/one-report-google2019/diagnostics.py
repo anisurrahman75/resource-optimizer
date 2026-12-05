@@ -1,5 +1,8 @@
 """Input-only eligibility and measurement accounting for every exported job."""
 from collections import Counter
+import json
+from pathlib import Path
+import pickle
 
 from resources import PROFILE
 from policies import Forecast, GRID, ZONES
@@ -72,41 +75,126 @@ def inspect_job(job, development, zone, shorter, full_hours):
                 outside_closes=outside_closes(job), weeks=weeks, issues=issues)
 
 
-def diagnostics(items, cells, pilot=False, shorter=False, full_hours=False, pdt=False, each=None):
+def _records(path):
+    with open(path, "rb") as f:
+        while True:
+            try:
+                yield pickle.load(f)
+            except EOFError:
+                return
+
+
+class SpilledJobs:
+    """Per-job diagnostics kept in a file rather than in memory, read back in id order.
+
+    A full cell has about 4.4 million job ids; holding all their records as dicts passed the 34 GB
+    memory cap of the cell a pilot. Iterating yields (id, record) with related/unrelated filled in,
+    the same values the in-memory path stores."""
+    def __init__(self, path, ids, logical, families, known):
+        self.path, self.ids, self.logical, self.families, self.known = path, ids, logical, families, known
+        self.count = 0
+
+    def __len__(self):
+        return self.count
+
+    def __iter__(self):
+        with open(self.path, "rb") as f:
+            for _ in range(self.count):
+                i, r = pickle.load(f)
+                _relate(r, self.ids[i], self.logical, self.families, self.known)
+                yield i, r
+
+
+def _relate(r, ident, logical, families, known):
+    key, family = ident
+    r.update(related=logical[key]-int(r["closed"]) if key else 0,
+             unrelated=known-families[family] if key else 0)
+
+
+def write_diagnostics(path, obj):
+    """The bytes stats.writejson would write for obj, with SpilledJobs values streamed record by record."""
+    def dumps(value):
+        return json.dumps(value, indent=2, sort_keys=True, default=float)
+    def spilled(value):
+        return isinstance(value, dict) and any(isinstance(v, SpilledJobs) or spilled(v) for v in value.values())
+    def write(f, value, depth):
+        if isinstance(value, SpilledJobs):
+            entries = iter(value)
+        elif spilled(value):
+            entries = iter(sorted(value.items()))
+        else:
+            f.write(dumps(value).replace("\n", "\n" + "  "*depth))
+            return
+        first = True
+        for key, item in entries:
+            f.write(("{\n" if first else ",\n") + "  "*(depth+1) + dumps(key if isinstance(key, str) else str(key)) + ": ")
+            write(f, item, depth+1)
+            first = False
+        f.write("{}" if first else "\n" + "  "*depth + "}")
+    with open(path, "w") as f:
+        write(f, obj, 0)
+        f.write("\n")
+
+
+def diagnostics(items, cells, pilot=False, shorter=False, full_hours=False, pdt=False, each=None, spill=None):
     """each(cell, inspect), when given, yields (id, inspect(id, job)) for every job of the cell in
-    items() order, for example on several processes."""
+    items() order, for example on several processes. With spill (a directory), the per-job records
+    go to a file there and output[cell]["jobs"] is a SpilledJobs; write it with write_diagnostics."""
     output = {}
     for cell in cells:
         ids = identities(items(cell, metadata=True), cell, time_at(3))
         zone = "America/Los_Angeles" if pdt else ZONES[cell]
         def inspect(i, job):
             return inspect_job(job, cell in "bc" or (pilot and i%2 == 0), zone, shorter, full_hours)
-        if each is None:
-            jobs = {i:inspect(i, job) for (_, i), job in items(cell)}
-        else:
-            jobs = dict(each(cell, inspect))
-        known = [i for i, r in jobs.items() if r["closed"] and ids[i][0]]
-        families = Counter(ids[i][1] for i in known)
-        logical = Counter(ids[i][0] for i in known)
-        for i, r in jobs.items():
-            key, family = ids[i]
-            r.update(related=logical[key]-int(r["closed"]) if key else 0,
-                     unrelated=len(known)-families[family] if key else 0)
-        population = [r for r in jobs.values() if not r["development"]]
+        source = (((i, inspect(i, job)) for (_, i), job in items(cell)) if each is None
+                  else each(cell, inspect))
         metric = PROFILE.exposure_metric
-        exposure = sum(r["weeks"][3][f"{metric}_hours"] for r in population)
-        used = sum(r["weeks"][3][f"{metric}_hours"] for r in population if r["paired"])
-        paired = sum(r["paired"] for r in population)
-        totals = []
-        for t in range(4):
-            counts = Counter()
-            for r in jobs.values():
-                counts.update(r["weeks"][t]["audit"])
-            totals.append(dict(counts))
+        families, logical, known = Counter(), Counter(), 0
+        exposure_terms, used_terms = [], []
+        paired = population = eligible = development_eligible = 0
+        totals = [Counter() for t in range(4)]
+        jobs = {} if spill is None else None
+        if spill is not None:
+            path = Path(spill)/f"diagnostics-{cell}.pickle"
+            out = open(path, "wb")
+            last = None
+        for i, r in source:
+            if r["closed"] and ids[i][0]:
+                known += 1
+                families[ids[i][1]] += 1
+                logical[ids[i][0]] += 1
+            if not r["development"]:
+                population += 1
+                exposure_terms.append(r["weeks"][3][f"{metric}_hours"])
+                if r["paired"]:
+                    used_terms.append(r["weeks"][3][f"{metric}_hours"])
+                paired += r["paired"]
+                eligible += r['issues'].get(2,{}).get('eligible',False)
+            development_eligible += r["development_closed"]
+            for t in range(4):
+                totals[t].update(r["weeks"][t]["audit"])
+            if spill is None:
+                jobs[i] = r
+            else:
+                if last is not None and not i > last:
+                    raise ValueError("spilled diagnostics need job ids in increasing order")
+                pickle.dump((i, r), out, protocol=pickle.HIGHEST_PROTOCOL)
+                last = i
+        if spill is None:
+            for i, r in jobs.items():
+                _relate(r, ids[i], logical, families, known)
+        else:
+            out.close()
+            count = sum(1 for _ in _records(path))
+            jobs = SpilledJobs(path, ids, logical, families, known)
+            jobs.count = count
+        exposure = sum(exposure_terms)
+        used = sum(used_terms)
+        totals = [dict(counts) for counts in totals]
         output[cell] = dict(resource=PROFILE.name, unit=PROFILE.unit, jobs=jobs, audit_by_week=totals,
-                            development_eligible=sum(r["development_closed"] for r in jobs.values()),
-                            paired_jobs=paired, total_jobs=len(population), eligible_jobs=sum(r['issues'].get(2,{}).get('eligible',False) for r in population),
-                             paired_job_share=paired/len(population) if population else None,
+                            development_eligible=development_eligible,
+                            paired_jobs=paired, total_jobs=population, eligible_jobs=eligible,
+                             paired_job_share=paired/population if population else None,
                             **{f"paired_{metric}_hours":used, f"total_{metric}_hours":exposure,
                                f"candidate_paired_{metric}_share":used/exposure if exposure else None,
                                f"paired_{metric}_share":None})

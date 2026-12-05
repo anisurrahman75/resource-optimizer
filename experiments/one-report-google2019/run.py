@@ -7,7 +7,7 @@ from contextlib import closing, contextmanager
 from tempfile import TemporaryDirectory
 from spool import Spool
 from parallel_replay import Callback, Checkpoint, ordered, use_checkpoint
-from diagnostics import diagnostics, scaling
+from diagnostics import diagnostics, scaling, write_diagnostics
 from stats import transitions
 from functools import cache
 from math import log
@@ -743,7 +743,7 @@ def _main(argv):
             jobs.verify(manifest)
         def publish_diagnostics():
             diag=diagnostics(jobs.items_for,"a" if a.phase=="pilot" else "bcdefgh",a.phase=="pilot",
-                             shorter=a.shorter,full_hours=a.full_hours,pdt=a.pdt,each=inspect_each(jobs))
+                             shorter=a.shorter,full_hours=a.full_hours,pdt=a.pdt,each=inspect_each(jobs),spill=scratch)
             for cell in local_cells:
                 if cell not in audited_counts:
                     continue
@@ -759,7 +759,7 @@ def _main(argv):
                           and (a.phase!="pilot" or r["odd_id"]=="true"))/HOUR
                 diag[cell][f"raw_population_{metric}_hours"] = cpu
                 diag[cell][f"paired_{metric}_share"] = diag[cell][f"paired_{metric}_hours"]/cpu if cpu else None
-            writejson(a.out/"diagnostics.json",diag)
+            write_diagnostics(a.out/"diagnostics.json",diag)
             return {cell:values["audit_by_week"] for cell,values in diag.items()}
         if a.diagnostics_only:
             publish_diagnostics()
