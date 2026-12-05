@@ -715,11 +715,12 @@ def _main(argv):
         p.error("observed pilot scoring requires a passed audit and --local-extraction")
     freeze_sha256 = None
     audited_counts = {}
-    from protocol import audited, verify_freeze
+    from protocol import audited
+    from cpu_protocol import verify_freeze  # dispatches on the stored freeze: legacy two-resource or CPU scope
     if a.phase=="confirm" and scoring:
         if not a.local_extraction or a.manifest:
             raise ValueError("confirmation requires audited local snapshots")
-        freeze_sha256 = verify_freeze()
+        freeze_sha256, freeze_scope = verify_freeze()
         if a.draws!=10000:
             p.error("confirmation requires the registered 10000 paired draws")
     local_cells = {}
@@ -862,7 +863,7 @@ def _main(argv):
                input_mode="spool-cache" if use_cache else None, archived=True, development=development,input_audit=input_audit,journals=journals,
                variants=dict(pdt=a.pdt,full_hours=a.full_hours,shorter=a.shorter))
         if freeze_sha256:
-            writejson(a.out/"protocol.json", dict(freeze_sha256=freeze_sha256))
+            writejson(a.out/"protocol.json", dict(freeze_sha256=freeze_sha256, scope=freeze_scope))
         for name in ("ledger.ndjson", "summary.json", "report.md"):
             (scratch/name).replace(a.out/name)
 

@@ -1,0 +1,195 @@
+"""CPU-scope protocol freeze and confirmation (research/design/amendment-autopilot-primary.md).
+
+Memory is deferred, so the confirmatory sequence is CPU only and protocol.py (protected) cannot freeze or confirm
+it: its freeze and confirmation iterate every resource profile. This module reuses protocol.py's CPU freeze chain
+and writes the same canonical record path, results/protocol-freeze.json, with an explicit schema and scope, so
+only one freeze of either kind can exist. The record also binds the amendment, the locked E-class table, the
+amended evaluator and a dated development record; the maintainer supplies the amendment digest they approved.
+
+    python3 -B cpu_protocol.py freeze --approved-amendment-sha256 HEX --development-record PATH
+    python3 -B cpu_protocol.py verify
+    python3 -B cpu_protocol.py confirm [--retry REASON]
+
+confirm replays b-h once (b-c fit, d-h evaluated) and publishes results/confirmation with the amended evaluator's
+decision record over cells d-h. A claim file is created before any outcome is opened; a second attempt needs
+--retry with a reason, which is appended to the claim log.
+"""
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+import amended_eval
+import protocol
+from protocol import ASSIGNMENT, RESULTS, checksum, digest, read, snapshot_dir, source_manifest_prefix
+from resources import PROFILE, PROFILES
+from sql.duckdb.run import EXPERIMENT, ROOT
+import stats
+from stats import writejson
+
+SCHEMA = "cpu-scope/1"
+FREEZE = RESULTS/"protocol-freeze.json"
+CONFIRMATION = RESULTS/"confirmation"
+CLAIM = RESULTS/"confirmation.claim"
+AMENDMENT = amended_eval.AMENDMENT
+DECISION_CELLS = tuple(ASSIGNMENT["confirmation"])
+DRAWS = 10000
+
+
+def relative(path):
+    return str(Path(path).resolve().relative_to(ROOT))
+
+
+def cpu_chain():
+    """protocol.py's freeze chain for CPU, computed in a fresh process like protocol.freeze_inputs."""
+    out = subprocess.check_output([sys.executable, "-B", protocol.__file__, "_chain"],
+                                  env=dict(os.environ, ONE_REPORT_RESOURCE="cpu"), text=True)
+    chain = json.loads(out)
+    if chain["resource"] != "cpu":
+        raise ValueError("freeze chain resource differs")
+    return chain
+
+
+def rule():
+    """The confirmatory rule in words and numbers; every value is also fixed by the hashed code."""
+    import run
+    cpu = PROFILES["cpu"]
+    return dict(method=amended_eval.METHOD["cpu"], frozen_table_sha256=run.FROZEN_SHA256,
+                sequence=[dict(contrast=f"{r}/{amended_eval.METHOD[r]}-{c}", min_reduction=str(m),
+                               status="not_applicable" if r == "memory" or needs else "tested")
+                          for r, c, m, needs in amended_eval.SEQUENCE],
+                issue_week=amended_eval.ISSUE_WEEK, decision_cells=list(DECISION_CELLS), draws=DRAWS,
+                seed=stats.SEED, harm_limits=list(cpu.harm_limits),
+                deferred=["memory (scope change, 2026-12-05)", "per-instance Autopilot (shared rule)"])
+
+
+def freeze_inputs(development_record):
+    import run
+    files = {relative(p): digest(p) for p in (AMENDMENT, run.FROZEN, EXPERIMENT/"amended_eval.py")}
+    if files[relative(run.FROZEN)] != run.FROZEN_SHA256:
+        raise ValueError("frozen E-class table differs from run.FROZEN_SHA256")
+    dev = Path(development_record)
+    return dict(schema=SCHEMA, scope="cpu", chains=dict(cpu=cpu_chain()), assignment=ASSIGNMENT,
+                files=files, rule=rule(), development_record=dict(path=relative(dev), sha256=digest(dev)))
+
+
+def freeze(approved_amendment, development_record):
+    if FREEZE.exists():
+        raise FileExistsError(FREEZE)
+    if PROFILE.name != "cpu":
+        raise ValueError("the CPU-scope freeze runs with ONE_REPORT_RESOURCE=cpu")
+    record = freeze_inputs(development_record)
+    if approved_amendment != record["files"][relative(AMENDMENT)]:
+        raise ValueError("supply the maintainer-approved amendment SHA-256")
+    record.update(approved_amendment_sha256=approved_amendment, downloader_manifest=source_manifest_prefix(),
+                  frozen_utc=datetime.now(timezone.utc).isoformat(),
+                  dirty=bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=EXPERIMENT)))
+    with TemporaryDirectory(dir=RESULTS) as tmp:
+        staged = Path(tmp)/"record"
+        writejson(staged, dict(record=record, sha256=checksum(record)))
+        os.link(staged, FREEZE)  # atomic, never replaces an existing freeze of either kind
+    return FREEZE
+
+
+def verify_cpu(envelope):
+    record = envelope["record"]
+    if checksum(record) != envelope["sha256"]:
+        raise ValueError("protocol freeze record hash differs")
+    if record.get("schema") != SCHEMA or record.get("scope") != "cpu":
+        raise ValueError("not a CPU-scope freeze")
+    if PROFILE.name != "cpu":
+        raise ValueError(f"CPU-scope freeze cannot confirm {PROFILE.name}")
+    if record["approved_amendment_sha256"] != digest(AMENDMENT):
+        raise ValueError("approved amendment differs")
+    manifest = record["downloader_manifest"]
+    if source_manifest_prefix(manifest["bytes"]) != manifest:
+        raise ValueError("frozen downloader manifest prefix changed")
+    current = freeze_inputs(ROOT/record["development_record"]["path"])
+    for key, value in current.items():
+        if record.get(key) != value:
+            raise ValueError(f"protocol freeze mismatch: {key}")
+    return envelope["sha256"]
+
+
+def verify_freeze():
+    """Dispatch on the stored record: (digest, scope). Unknown schemas are rejected."""
+    if not FREEZE.is_file():
+        raise ValueError("confirmation requires a protocol freeze")
+    envelope = read(FREEZE)
+    schema = envelope.get("record", {}).get("schema")
+    if schema is None:
+        return protocol.verify_freeze(), "cpu+memory"
+    if schema == SCHEMA:
+        return verify_cpu(envelope), "cpu"
+    raise ValueError(f"unknown protocol freeze schema {schema!r}")
+
+
+def claim(freeze_digest, retry):
+    entry = json.dumps(dict(utc=datetime.now(timezone.utc).isoformat(), freeze_sha256=freeze_digest,
+                            retry=retry)) + "\n"
+    if retry is None:
+        with CLAIM.open("x") as f:  # FileExistsError: outcomes were already opened once
+            f.write(entry)
+    else:
+        if not CLAIM.exists() or CONFIRMATION.exists():
+            raise ValueError("--retry needs an earlier, unpublished claim")
+        with CLAIM.open("a") as f:
+            f.write(entry)
+
+
+def confirm(retry=None):
+    freeze_digest, scope = verify_freeze()
+    if scope != "cpu":
+        raise ValueError("use protocol.py confirm for a two-resource freeze")
+    if CONFIRMATION.exists():
+        raise FileExistsError(CONFIRMATION)
+    claim(freeze_digest, retry)
+    with TemporaryDirectory(dir=RESULTS, prefix=".confirm-") as tmp:
+        out = Path(tmp)/"confirmation"
+        target = out/"cpu"
+        paths = [snapshot_dir(c, "cpu") for c in "bcdefgh"]
+        subprocess.run([sys.executable, "-B", EXPERIMENT/"run.py", "--phase", "confirm",
+                        "--local-extraction", *map(str, paths), "--out", target], check=True,
+                       env=dict(os.environ, ONE_REPORT_RESOURCE="cpu"))
+        if read(target/"protocol.json") != dict(freeze_sha256=freeze_digest, scope="cpu"):
+            raise ValueError("confirmation results have a different freeze")
+        # Relative ledger path, so the decision record stays valid after publication.
+        subprocess.run([sys.executable, "-B", EXPERIMENT/"amended_eval.py", "--cpu", "cpu/ledger.ndjson",
+                        "--cells", ",".join(DECISION_CELLS), "--draws", str(DRAWS), "--out", "decisions.json"],
+                       check=True, cwd=out, env=dict(os.environ, ONE_REPORT_RESOURCE="cpu"))
+        decisions = read(out/"decisions.json")
+        if decisions["cells"] != sorted(DECISION_CELLS):
+            raise ValueError("decision record covers different cells")
+        if verify_freeze() != (freeze_digest, "cpu"):
+            raise ValueError("freeze changed during confirmation")
+        writejson(out/"confirmation.json", dict(scope="cpu", freeze_sha256=freeze_digest,
+                  primary=decisions["primary"], sequence=[(c["contrast"], c["status"]) for c in decisions["contrasts"]],
+                  files=protocol.hashes(out, [out/"decisions.json", target/"ledger.ndjson", target/"summary.json"])))
+        out.rename(CONFIRMATION)
+    return CONFIRMATION
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    lock = commands.add_parser("freeze")
+    lock.add_argument("--approved-amendment-sha256", required=True)
+    lock.add_argument("--development-record", type=Path, required=True)
+    commands.add_parser("verify")
+    go = commands.add_parser("confirm")
+    go.add_argument("--retry", help="reason for repeating an interrupted confirmation")
+    args = parser.parse_args(argv)
+    if args.command == "freeze":
+        print(freeze(args.approved_amendment_sha256, args.development_record))
+    elif args.command == "verify":
+        print(*verify_freeze())
+    else:
+        print(confirm(args.retry))
+
+
+if __name__ == "__main__":
+    main()

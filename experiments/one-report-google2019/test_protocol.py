@@ -57,6 +57,7 @@ class ProtocolTest(unittest.TestCase):
             (root/plan.parent).mkdir(parents=True)
             shutil.copy(EXPERIMENT.parents[1]/plan,root/plan)
             shutil.copy(EXPERIMENT.parents[1]/plan.with_name("memory-extension.md"),root/plan.parent)
+            shutil.copy(EXPERIMENT.parents[1]/plan.with_name("amendment-autopilot-primary.md"),root/plan.parent)
             results = exp/"results"
             state = root/".state"
             state.mkdir()
@@ -247,6 +248,7 @@ class ProtocolTest(unittest.TestCase):
             stale.write_text(original.replace(",3",",4"))
             cmd("freeze",error="planning funnel")
             stale.write_text(original)
+            self.cpu_scope(root, exp, results, env, cmd)
             cmd("freeze",error="maintainer-approved")
             approved = hashlib.sha256((root/plan.with_name("memory-extension.md")).read_bytes()).hexdigest()
             cmd("freeze","--approved-design-sha256",approved)
@@ -345,3 +347,71 @@ class ProtocolTest(unittest.TestCase):
             with (exp/"policies.py").open("a") as f:
                 f.write("\n# fixture drift\n")
             cmd("confirm",error="pilot inputs")
+
+    def cpu_scope(self, root, exp, results, env, cmd):
+        """CPU-only freeze and confirmation (memory deferred), then leave no trace for the legacy flow."""
+        def cpu(*args, error=None, resource="cpu"):
+            result = subprocess.run([sys.executable,"-B","cpu_protocol.py",*map(str,args)],cwd=exp,
+                                    env=dict(env,ONE_REPORT_RESOURCE=resource),capture_output=True,text=True)
+            if error:
+                self.assertNotEqual(result.returncode,0)
+                self.assertIn(error,result.stderr)
+            else:
+                self.assertEqual(result.returncode,0,result.stderr)
+            return result.stdout
+        def sha(path):
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+        amendment = root/"research/design/amendment-autopilot-primary.md"
+        devrec = root/"research/development-record.md"
+        devrec.write_text("2026-12-05 cell a inspected; E-class locked before b-c\n")
+        freeze = results/"protocol-freeze.json"
+        cpu("confirm",error="requires a protocol freeze")
+        cpu("freeze","--approved-amendment-sha256","0"*64,"--development-record",devrec,error="amendment SHA-256")
+        cpu("freeze","--approved-amendment-sha256",sha(amendment),"--development-record",devrec,
+            resource="memory",error="ONE_REPORT_RESOURCE=cpu")
+        cpu("freeze","--approved-amendment-sha256",sha(amendment),"--development-record",devrec)
+        record = freeze.read_bytes()
+        self.assertEqual(json.loads(record)["record"]["scope"],"cpu")
+        self.assertEqual(set(json.loads(record)["record"]["chains"]),{"cpu"})
+        # One freeze of either kind: the legacy freezer refuses, its verifier rejects the CPU record.
+        approved = sha(root/"research/design/memory-extension.md")
+        cmd("freeze","--approved-design-sha256",approved,error="FileExistsError")
+        cmd("confirm",error="approved memory design differs")
+        cpu("freeze","--approved-amendment-sha256",sha(amendment),"--development-record",devrec,error="FileExistsError")
+        self.assertEqual(freeze.read_bytes(),record)
+        self.assertEqual(cpu("verify").split(),[json.loads(record)["sha256"],"cpu"])
+        cpu("verify",resource="memory",error="cannot confirm memory")
+        for path,marker in [(amendment,"approved amendment"),(devrec,"development_record"),
+                            (exp/"frozen/freezecand.json","frozen E-class table"),
+                            (exp/"amended_eval.py","pilot inputs"),(exp/"cpu_protocol.py","pilot inputs")]:
+            before = path.read_bytes()
+            path.write_bytes(before+b"\n")
+            cpu("confirm",error=marker)
+            self.assertFalse((results/"confirmation").exists())
+            self.assertFalse((results/"confirmation.claim").exists())
+            path.write_bytes(before)
+        freeze.write_bytes(record.replace(b'"dirty":', b'"altered":'))
+        cpu("confirm",error="record hash differs")
+        freeze.write_bytes(record)
+        # An interrupted confirmation leaves its claim: repeating needs a stated reason.
+        cpu("confirm","--retry","nothing to repeat",error="unpublished claim")
+        (results/"confirmation.claim").write_text("{}\n")
+        cpu("confirm",error="FileExistsError")
+        cpu("confirm","--retry","fixture interruption")
+        cpu("confirm","--retry","again",error="FileExistsError")  # published: never again
+        cpu("confirm",error="FileExistsError")
+        out = results/"confirmation"
+        summary = json.loads((out/"confirmation.json").read_text())
+        decisions = json.loads((out/"decisions.json").read_text())
+        self.assertEqual(json.loads((out/"cpu/protocol.json").read_text()),
+                         dict(freeze_sha256=json.loads(record)["sha256"],scope="cpu"))
+        self.assertEqual(decisions["cells"],list("defgh"))
+        self.assertEqual(decisions["inputs"]["cpu"]["path"],"cpu/ledger.ndjson")
+        status = dict(summary["sequence"])
+        self.assertEqual(status["cpu/E-class-Autopilot-style-instance"],"not_applicable")
+        self.assertEqual(status["memory/E-Autopilot-style"],"not_applicable")
+        self.assertEqual(summary["primary"],status["cpu/E-class-Autopilot-style"])
+        self.assertEqual(len((results/"confirmation.claim").read_text().splitlines()),2)
+        shutil.rmtree(out)
+        freeze.unlink()
+        (results/"confirmation.claim").unlink()
