@@ -92,7 +92,8 @@ dominant jobs, related families and reused donors, and the paper says so.
 
 - Cell a, already inspected, is development data. Model selection uses family-grouped folds within issue
   week t=2; a/t=3 results stay labelled exploratory.
-- Every variant tried is logged in `.state/TODO.md` and the tuning log, including failures.
+- Every variant tried is logged in `.state/TODO.md` and the tuning log, including failures. The dated
+  [development record](development-record.md) summarizes them and is bound by the freeze.
 - Features, candidate library, operating point, fallback and change accounting are frozen before b–c outcomes
   are opened. Lock the candidate before b–c transfer and record any revisions prompted by those development cells;
   if b–c change the rule, the paper says so. Freeze and hash the final rule and evaluator after user review and

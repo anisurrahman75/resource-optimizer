@@ -1,0 +1,67 @@
+# Development record before the freeze
+
+Status: **append-only log**, started 2026-12-05. The CPU-scope freeze (`cpu_protocol.py freeze`) binds this file
+by SHA-256, so it records everything done with development data before the freeze. Entries are dated (UTC).
+Detailed working notes, including every configuration tried, are in `.state/TODO.md` and the analysis scripts under
+`.state/analysis/`. The decision rule this record supports is in
+[amendment-autopilot-primary.md](amendment-autopilot-primary.md).
+
+## What each cell has been used for
+
+| Cells | Use so far | Outcomes inspected |
+|---|---|---|
+| a | Pilot, diagnosis, method development, model selection | Yes, repeatedly, including day 28 (t=3). Development data. |
+| b, c | Eligibility funnels (candidate counts) only | No policy outcomes. |
+| d–h | Planning funnels from 2026-11-28 (eligibility counts, before the droplist v3 event recovery) | None. Sealed. |
+
+## Cell a, CPU (2026-12-05)
+
+- **Formal-cohort pilot** (`results/cpu/dev-pilot-a`, finished 08:44 UTC; 2,402 jobs scored at day 28). Grid E
+  against the initial request carried forward: 21.7% less reservation [3.3, 40.7]. Against Autopilot-style: 4.9% more
+  [−16.6, +4.0], with more shortfall hours. Every gate failed on extra request changes (about 3 per job against a
+  limit of +1).
+- **Grid oracle** (09:00). Choosing each job's best grid point in hindsight at Autopilot-style's hit rate still
+  reserved 2.8% more than Autopilot-style. The registered grid cannot reach the 10% target through selection.
+- **Flat and per-instance hindsight** (09:00–17:30, complete cohort at 17:21). With hit and volume budgets pooled
+  within the cell, the best hindsight choices reach 11.5% below Autopilot-style with shared weekly levels and 13.8%
+  with per-instance options (day 28, inside the point harm budgets).
+- **Causal selectors** (09:50–17:30). Rules trained on t=2 and scored on t=3:
+  - per-job winner selection is 33–39% worse than Autopilot-style (winner's curse);
+  - one shared variant learned on t=2 gives +2.9%;
+  - a size × replica class rule gives 3.6%. This estimate is **withdrawn**: its classes used the outcome week's size
+    and replica count.
+- **Per-instance shrinkage trial** (18:40–19:50). Learned on t=2, the trial scores 1.87% [1.33, 2.40] on t=3 and
+  fails the hit and volume upper bounds. Its hindsight best on t=3 is 2.1%. Per-instance CPU tuning was stopped.
+- **Model selection for the locked rule** (20:10–20:45). Classes now use issue-time features only: the issued
+  Autopilot-style level × prior exposure, and prior exposure / 168.
+  - Library: Autopilot-style plus four near-Autopilot variants.
+  - Caps were chosen in 5-fold, family-grouped cross-validation inside t=2 (2,630 families).
+  - Locked: hit cap +0.5 pt, volume cap 1.05×, own-report prior strength n0 = 2, 13 classes
+    (`frozen/freezecand.json`, SHA-256 9f50101d…).
+  - Exploratory t=3 result: −0.07% [−1.29, +0.84]; its volume upper bound fails.
+- **Conclusion and reframe** (21:00). With issue-time information, no shared or per-instance rule we tried beats
+  Autopilot-style by more than about 0–2% inside the harm bounds. The hindsight headroom is 11.5–13.8%. The 10%
+  primary test is kept and will be reported whatever it shows. Memory is deferred, and all cell-a CPU tuning has
+  stopped.
+- **Locked rule implemented** as the replay method E-class (commit 5fb8013; review fixes 169a517). A full cell-a
+  replay with E-class started at 20:08 UTC as an acceptance check against the analysis reference
+  (`.state/analysis/apfamily/acceptcheck.py`).
+
+## Protocol tooling before the freeze (2026-12-05)
+
+- The amended evaluator (`amended_eval.py`) selects the matured day-28 cohort and requires every requested cell.
+- The CPU-scope freeze and confirmation (`cpu_protocol.py`) runs as a single pass or staged one cell at a time.
+  The staged path equals the single pass byte for byte on the protocol fixture, except the documented
+  `input_sha256` definition.
+- Technical decisions taken for the staged path, to be listed at the freeze review:
+  - each cell's snapshot is rehashed right after it is scored, instead of all cells at once;
+  - the d–h source identity is fixed by the freeze chain and bound when the campaign opens;
+  - `summary.json`'s `input_sha256` is the SHA-256 of the ordered per-cell row digests.
+
+## To be appended before the freeze
+
+- The cell-a acceptance result for E-class.
+- The b–c transfer results for the locked rule, and any revision they prompt.
+- The regenerated d–h planning funnels.
+- The formal cell-a pilot.
+- Any further change to the rule, the comparators, the test order or the evaluator.
