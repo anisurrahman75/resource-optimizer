@@ -16,7 +16,7 @@ decision record over cells d-h. A claim file is created before any outcome is op
 """
 import argparse
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import fcntl
 from hashlib import sha256
 import json
@@ -41,7 +41,8 @@ FREEZE = RESULTS/"protocol-freeze.json"
 CONFIRMATION = RESULTS/"confirmation"
 CLAIM = RESULTS/"confirmation.claim"
 LOCK = RESULTS/"confirmation.lock"
-TOKEN = "ONE_REPORT_CONFIRM_TOKEN"   # run.py --phase confirm scores only under the live claim's token
+TOKEN = "ONE_REPORT_CONFIRM_TOKEN"   # single use: run.py --phase confirm scores only under the live claim's token
+LOCK_FD = "ONE_REPORT_CONFIRM_LOCK_FD"  # the claim lock's descriptor, inherited so the scorer keeps the lock alive
 SCORED_CELLS = "bcdefgh"
 AMENDMENT = amended_eval.AMENDMENT
 DECISION_CELLS = tuple(ASSIGNMENT["confirmation"])
@@ -75,13 +76,24 @@ def rule():
                 deferred=["memory (scope change, 2026-12-05)", "per-instance Autopilot (shared rule)"])
 
 
+def dated(text):
+    """True if the text holds at least one valid calendar date (YYYY-MM-DD, also inside an ISO timestamp)."""
+    for match in re.finditer(r"(?<!\d)(\d{4}-\d{2}-\d{2})(?!\d)", text):
+        try:
+            date.fromisoformat(match.group(1))
+            return True
+        except ValueError:
+            pass
+    return False
+
+
 def freeze_inputs(development_record):
     import run
     files = {relative(p): digest(p) for p in (AMENDMENT, run.FROZEN, EXPERIMENT/"amended_eval.py")}
     if files[relative(run.FROZEN)] != run.FROZEN_SHA256:
         raise ValueError("frozen E-class table differs from run.FROZEN_SHA256")
     dev = Path(development_record)
-    if not re.search(r"\b20\d\d-\d\d-\d\d\b", dev.read_text(encoding="utf-8")):
+    if not dated(dev.read_text(encoding="utf-8")):
         raise ValueError("the development record must be a dated log (YYYY-MM-DD entries)")
     return dict(schema=SCHEMA, scope="cpu", chains=dict(cpu=cpu_chain()), assignment=ASSIGNMENT,
                 files=files, rule=rule(), development_record=dict(path=relative(dev), sha256=digest(dev)))
@@ -151,53 +163,86 @@ def token_digest(token):
     return sha256(token.encode()).hexdigest()
 
 
+def attempt_dir(attempt):
+    return RESULTS/f".confirm-attempt-{attempt}"
+
+
 @contextmanager
 def exclusive():
-    """Held from the claim through publication, so no two confirmations overlap."""
+    """Held from the claim through publication, and by the scorer that inherits it, so no two overlap."""
     with LOCK.open("a") as f:
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise ValueError("a confirmation is in progress") from None
-        yield
+        yield f
+
+
+def write_claims(entries, first):
+    """Replace the claim log atomically and durably; the first claim never replaces an existing one."""
+    with TemporaryDirectory(dir=RESULTS) as tmp:
+        staged = Path(tmp)/"claim"
+        with staged.open("w") as f:
+            f.write("".join(json.dumps(e) + "\n" for e in entries))
+            f.flush()
+            os.fsync(f.fileno())
+        if first:
+            os.link(staged, CLAIM)  # FileExistsError: outcomes were already opened once
+        else:
+            os.replace(staged, CLAIM)
 
 
 def claim(freeze_digest, retry, token):
-    """Record an opening of d-h outcomes before any is scored. The first claim is exclusive."""
-    inputs = audit_digests()
-    entry = json.dumps(dict(utc=datetime.now(timezone.utc).isoformat(), freeze_sha256=freeze_digest,
-                            retry=retry, inputs=inputs, token_sha256=token_digest(token))) + "\n"
-    if retry is None:
-        with CLAIM.open("x") as f:  # FileExistsError: outcomes were already opened once
-            f.write(entry)
-        return len(claims())
-    if not retry.strip():
+    """Record an opening of d-h outcomes before any is scored. Call with the claim lock held."""
+    if retry is not None and not retry.strip():
         raise ValueError("--retry needs a reason")
     earlier = claims()
-    if not earlier:
+    if retry is None and (earlier or CLAIM.exists()):
+        raise FileExistsError(CLAIM)
+    if retry is not None and not earlier:
         raise ValueError("--retry needs an earlier, unpublished claim")
+    # Validate every receipt against its snapshot first, so a faulty receipt cannot bind the claim.
+    for cell in SCORED_CELLS:
+        protocol.audited(cell)
+    inputs = audit_digests()
     if any(e.get("freeze_sha256") != freeze_digest or e.get("inputs") != inputs for e in earlier):
         raise ValueError("retry differs from the first claim: freeze or b-h audit receipts changed")
-    with CLAIM.open("a") as f:
-        f.write(entry)
-    return len(earlier) + 1
+    attempt = len(earlier) + 1
+    entry = dict(utc=datetime.now(timezone.utc).isoformat(), attempt=attempt, freeze_sha256=freeze_digest,
+                 retry=retry, inputs=inputs, token_sha256=token_digest(token))
+    write_claims(earlier + [entry], first=retry is None)
+    return attempt
 
 
 def check_claim():
-    """Called by run.py --phase confirm under a CPU-scope freeze: only the live, locked claim may score."""
+    """Called by run.py --phase confirm under a CPU-scope freeze: only the live, locked claim may score, once."""
     token, entries = os.environ.get(TOKEN), claims()
     if (not token or not entries or entries[-1].get("token_sha256") != token_digest(token)
             or CONFIRMATION.exists()):
         raise ValueError("CPU-scope confirmation scores only through cpu_protocol.py confirm")
+    try:
+        held = os.fstat(int(os.environ[LOCK_FD]))
+    except (KeyError, ValueError, OSError):
+        raise ValueError("CPU-scope confirmation scores only while holding the inherited claim lock") from None
+    if (held.st_dev, held.st_ino) != (os.stat(LOCK).st_dev, os.stat(LOCK).st_ino):
+        raise ValueError("CPU-scope confirmation scores only while holding the inherited claim lock")
+    with LOCK.open("a") as probe:
+        try:
+            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            pass  # held, and this process now shares the holding descriptor
+        else:
+            fcntl.flock(probe, fcntl.LOCK_UN)
+            raise ValueError("CPU-scope confirmation scores only while holding the inherited claim lock")
     if entries[-1]["inputs"] != audit_digests():
         raise ValueError("b-h audit receipts changed after the claim")
-    with LOCK.open("a") as f:
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return  # held by the claiming cpu_protocol.py process
-        fcntl.flock(f, fcntl.LOCK_UN)
-    raise ValueError("CPU-scope confirmation scores only while cpu_protocol.py holds the claim lock")
+    try:
+        with (attempt_dir(entries[-1]["attempt"])/"scorer").open("x") as f:  # the token is single use
+            f.write(f"{os.getpid()}\n")
+    except FileExistsError:
+        raise ValueError("this claim's token was already used") from None
+    except FileNotFoundError:
+        raise ValueError("the claimed attempt directory is missing") from None
 
 
 def confirm(retry=None):
@@ -206,22 +251,23 @@ def confirm(retry=None):
         raise ValueError("use protocol.py confirm for a two-resource freeze")
     if CONFIRMATION.exists():
         raise FileExistsError(CONFIRMATION)
-    with exclusive():
+    with exclusive() as lock:
         if CONFIRMATION.exists():
             raise FileExistsError(CONFIRMATION)
         token = secrets.token_hex(32)
         attempt = claim(freeze_digest, retry, token)
-        # Not a temporary directory: a failed attempt keeps its journals as evidence.
-        work = RESULTS/f".confirm-attempt-{attempt}"
-        work.mkdir()
+        # Not a temporary directory: a failed attempt keeps its journals as evidence. Owner-only.
+        work = attempt_dir(attempt)
+        work.mkdir(mode=0o700)
         out = work/"confirmation"
         target = out/"cpu"
-        env = {k: v for k, v in os.environ.items() if k != "ONE_REPORT_CHECKPOINT"}
-        env.update(ONE_REPORT_RESOURCE="cpu", **{TOKEN: token})
+        env = {k: v for k, v in os.environ.items() if k not in ("ONE_REPORT_CHECKPOINT", TOKEN, LOCK_FD)}
+        env["ONE_REPORT_RESOURCE"] = "cpu"
         try:
             paths = [snapshot_dir(c, "cpu") for c in SCORED_CELLS]
             subprocess.run([sys.executable, "-B", EXPERIMENT/"run.py", "--phase", "confirm",
-                            "--local-extraction", *map(str, paths), "--out", target], check=True, env=env)
+                            "--local-extraction", *map(str, paths), "--out", target], check=True,
+                           env=dict(env, **{TOKEN: token, LOCK_FD: str(lock.fileno())}), pass_fds=(lock.fileno(),))
             if read(target/"protocol.json") != dict(freeze_sha256=freeze_digest, scope="cpu"):
                 raise ValueError("confirmation results have a different freeze")
             # Relative ledger path, so the decision record stays valid after publication.
@@ -238,10 +284,15 @@ def confirm(retry=None):
                       primary=decisions["primary"],
                       sequence=[(c["contrast"], c["status"]) for c in decisions["contrasts"]],
                       files=protocol.hashes(out, files)))
-        except BaseException:
-            work.rename(RESULTS/f"confirmation-failed-{attempt}")
+        except BaseException as error:
+            try:
+                writejson(work/"attempt.json", dict(attempt=attempt, error=repr(error),
+                          files=protocol.hashes(work, [p for p in work.rglob("*") if p.is_file()])))
+            finally:
+                work.rename(RESULTS/f"confirmation-failed-{attempt}")
             raise
         out.rename(CONFIRMATION)
+        (work/"scorer").unlink()
         work.rmdir()
     return CONFIRMATION
 

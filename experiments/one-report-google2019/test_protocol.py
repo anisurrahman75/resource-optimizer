@@ -350,9 +350,9 @@ class ProtocolTest(unittest.TestCase):
 
     def cpu_scope(self, root, exp, results, env, cmd):
         """CPU-only freeze and confirmation (memory deferred), then leave no trace for the legacy flow."""
-        def cpu(*args, error=None, resource="cpu"):
+        def cpu(*args, error=None, resource="cpu", **extra):
             result = subprocess.run([sys.executable,"-B","cpu_protocol.py",*map(str,args)],cwd=exp,
-                                    env=dict(env,ONE_REPORT_RESOURCE=resource),capture_output=True,text=True)
+                                    env=dict(env,ONE_REPORT_RESOURCE=resource,**extra),capture_output=True,text=True)
             if error:
                 self.assertNotEqual(result.returncode,0)
                 self.assertIn(error,result.stderr)
@@ -367,8 +367,10 @@ class ProtocolTest(unittest.TestCase):
         freeze = results/"protocol-freeze.json"
         cpu("confirm",error="requires a protocol freeze")
         undated = root/"research/undated.md"
-        undated.write_text("tried things\n")
-        cpu("freeze","--approved-amendment-sha256",sha(amendment),"--development-record",undated,error="dated log")
+        for text in ("tried things\n", "on 2026-99-99 tried things\n"):
+            undated.write_text(text)
+            cpu("freeze","--approved-amendment-sha256",sha(amendment),"--development-record",undated,
+                error="dated log")
         cpu("freeze","--approved-amendment-sha256","0"*64,"--development-record",devrec,error="amendment SHA-256")
         cpu("freeze","--approved-amendment-sha256",sha(amendment),"--development-record",devrec,
             resource="memory",error="ONE_REPORT_RESOURCE=cpu")
@@ -398,10 +400,10 @@ class ProtocolTest(unittest.TestCase):
         freeze.write_bytes(record)
         snapshots = [root/".state"/json.loads((results/"cpu"/f"extraction-audit-{c}/passed.json").read_text())["snapshot"]
                      for c in "bcdefgh"]
-        def direct(error, **extra):
+        def direct(error, pass_fds=(), **extra):
             result = subprocess.run([sys.executable,"-B","run.py","--phase","confirm","--local-extraction",*snapshots,
                                      "--out",root/"direct"],cwd=exp,env=dict(env,ONE_REPORT_RESOURCE="cpu",**extra),
-                                    capture_output=True,text=True)
+                                    capture_output=True,text=True,pass_fds=pass_fds)
             self.assertNotEqual(result.returncode,0)
             self.assertIn(error,result.stderr)
             self.assertFalse((root/"direct").exists())
@@ -412,6 +414,19 @@ class ProtocolTest(unittest.TestCase):
                        cwd=exp,env=dict(env,ONE_REPORT_RESOURCE="cpu"),check=True)
         direct("only through cpu_protocol.py confirm",ONE_REPORT_CONFIRM_TOKEN="guess")
         direct("claim lock",ONE_REPORT_CONFIRM_TOKEN="lost")   # the claim's token, but nobody holds the lock
+        import fcntl
+        with (results/"confirmation.lock").open("a") as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX)
+            fd = dict(pass_fds=(lock.fileno(),),ONE_REPORT_CONFIRM_TOKEN="lost",
+                      ONE_REPORT_CONFIRM_LOCK_FD=str(lock.fileno()))
+            used = results/".confirm-attempt-1"
+            used.mkdir()
+            (used/"scorer").write_text("1\n")
+            direct("already used",**fd)                         # held lock and right token, but used once
+            shutil.rmtree(used)
+            with open(os.devnull) as other:
+                direct("claim lock",pass_fds=(other.fileno(),),ONE_REPORT_CONFIRM_TOKEN="lost",
+                       ONE_REPORT_CONFIRM_LOCK_FD=str(other.fileno()))   # a descriptor, but not the lock
         cpu("confirm",error="FileExistsError")
         cpu("confirm","--retry"," ",error="needs a reason")
         receipt = results/"cpu/extraction-audit-d/passed.json"
@@ -429,12 +444,20 @@ class ProtocolTest(unittest.TestCase):
             holder.kill()
             holder.wait()
             holder.stdout.close()
-        # A replay that fails inside the attempt keeps its evidence under confirmation-failed-N.
+        # Inputs are audited before the claim, so a faulty snapshot consumes no attempt.
         extra = snapshots[2]/"usage/extra.parquet"
         extra.touch()
         cpu("confirm","--retry","fixture snapshot drift",error="audit hashes differ")
         extra.unlink()
-        self.assertTrue((results/"confirmation-failed-2").is_dir())   # failed at input audit: no outputs yet
+        self.assertEqual(len((results/"confirmation.claim").read_text().splitlines()),1)
+        # A replay that fails inside the attempt keeps its evidence, hashed, under confirmation-failed-N.
+        cpu("confirm","--retry","fixture worker failure",error="must be positive",ONE_REPORT_WORKERS="0")
+        failed = results/"confirmation-failed-2"
+        self.assertEqual(oct(failed.stat().st_mode & 0o777),"0o700")
+        evidence = json.loads((failed/"attempt.json").read_text())
+        self.assertTrue({"scorer","confirmation/cpu/issues.ndjson"} <= set(evidence["files"]))
+        for name,value in evidence["files"].items():
+            self.assertEqual(sha(failed/name),value)
         self.assertFalse((results/"confirmation").exists())
         cpu("confirm","--retry","fixture interruption")
         cpu("confirm","--retry","again",error="FileExistsError")  # published: never again
