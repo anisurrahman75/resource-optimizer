@@ -5,8 +5,8 @@ The [paper draft](../paper/draft.md) motivates the one-report CPU comparison. Th
 **Next executable tasks** (2026-12-05; see the [amendment draft](../research/design/amendment-autopilot-primary.md), the live list is `.state/TODO.md`):
 
 1. Finish the cell-a acceptance check of the locked shared CPU rule, E-class (`run.py`, frozen table `frozen/freezecand.json`); add a small set of frontier operating points.
-2. CPU-only freeze and confirmation (`cpu_protocol.py`) is done for the single-pass path. Next, add a staged per-cell confirmation that fits the 300 GB budget and must reproduce the single-pass result, plus CPU-only cell bundles.
-3. Run the b–c transfer check, one cell at a time within the 300 GB budget.
+2. CPU-only freeze and confirmation (`cpu_protocol.py`) is implemented for both the single pass and the staged one-cell-at-a-time path; on the fixture, the staged result equals the single pass. Next, plan storage for the remaining steps within 300 GB, then measure a full staged cell on real data.
+3. Run the b–c transfer check, one cell at a time within the 300 GB budget, and append it to the [development record](../research/design/development-record.md).
 4. Decompose the hindsight-versus-predictable gap, then run the matched Kubernetes replay.
 5. Regenerate the d–h funnels, then hold the freeze review with the maintainer before opening d–h once. Memory is deferred.
 
