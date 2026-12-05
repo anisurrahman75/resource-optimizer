@@ -266,7 +266,8 @@ class Baselines(unittest.TestCase):
         # Assert in the feedback phase too, so removing O from the table is caught.
         from unittest.mock import patch
         from tempfile import TemporaryDirectory
-        from run import METHODS
+        from run import METHODS, methods
+        from resources import PROFILE
         from stats import report
         jobs=load_rows(rows())
         data = replay(jobs)
@@ -280,7 +281,7 @@ class Baselines(unittest.TestCase):
             report(Path(out),p,entries,coverage,10,True,"fixture","pilot")
             line = next(l for l in (Path(out)/"report.md").read_text().splitlines() if "Methods scored" in l)
             names=set(line.split("|")[2].strip().split(", "))
-            self.assertEqual(names,set(METHODS)|{"O"})
+            self.assertEqual(names,set(methods(PROFILE))|{"O"})
 
     def _issued(self, run):
         for period,cell,ident,item in run[1]:

@@ -33,8 +33,10 @@ def forecast(h,p):
 class Variants(unittest.TestCase):
     def test_registered_ledger_bytes(self):
         # Hashes captured from the replay on fixture(12), with the Request baseline (2026-12-02; equal to the
-        # earlier hashes once the Request entries are removed).
-        for resource,want in (("cpu","36f0d1e60eaead71106f2e516f6ed50eaae3079f53a234a009629bf3c7ccfcf2"),
+        # earlier hashes once the Request entries are removed). CPU adds the locked E-class rule and its
+        # library (2026-12-05); removing those entries and "class_rule" gives the previous CPU hash
+        # 36f0d1e60eaead71106f2e516f6ed50eaae3079f53a234a009629bf3c7ccfcf2.
+        for resource,want in (("cpu","c98306b69f06f67d28c77a646cb002a4fc37d1262bc0b6cb1b456673918b6369"),
                               ("memory","47b13f9f88acba28dc966138ccf77ca6a349bfe934b3bf4344b2826b3ce7151b")):
             child(f"""
                 from test_properties import fixture, ledger

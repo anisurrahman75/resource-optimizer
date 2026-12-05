@@ -140,7 +140,9 @@ class ReviewFour(unittest.TestCase):
 
     def test_registered_cli_bytes(self):
         from test_memory import child
-        for resource,digest in (("cpu","f8eea99e4d4de3a8f1cf63668978e8159b1da8f3416eba17b366203ac1dfe933"),
+        # CPU adds the locked E-class rule and its library (2026-12-05); without those entries and
+        # "class_rule" the ledger hashes to the previous f8eea99e4d4de3a8f1cf63668978e8159b1da8f3416eba17b366203ac1dfe933.
+        for resource,digest in (("cpu","876b8a92b33e52c14b5fc743f30af1f93dd04df48e5b4a0971be360b14e9596c"),
                                 ("memory","8c0d3ef3667f9748f334fad323c29634c203fdcd9f83a70eaecde82d0caa6b3e")):
             child(f"""
                 from test_review_four import *

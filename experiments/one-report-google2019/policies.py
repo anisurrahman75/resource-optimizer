@@ -87,16 +87,39 @@ def histogram_targets(samples, profile=PROFILE):
         return memory_targets(samples)
     # Rzadca et al., sec. 3.2.1, Eq. 1/3. Choose serving p95, 15% fixed margin.
     # Evaluate each 5 min in the past hour. The latest closed window is usable.
-    bounds = range(WEEK - HOUR + WINDOW, WEEK + 1, WINDOW)
-    estimates = (decayed_percentile(samples, t, 12, .95, True) for t in bounds)
-    max_load = max(x for x in estimates if x is not None)
+    max_load = window_max(samples, 12, .95)
     # kubernetes/autoscaler@d0b0456 (tag vertical-pod-autoscaler-1.4.0):
     # pkg/recommender/{model/aggregations_config.go,logic/recommender.go}
     # use frequency over observed NCU instead of a per-core exponential bucket.
     vpa = decayed_percentile(samples, WEEK, 24, .90, False)
     margin = Decimal("1.15")
-    return {name: (rounded(Decimal(str(value)) * margin),) * 168
-            for name, value in (("Autopilot-style", max_load), ("VPA-style", vpa))}
+    targets = {name: (rounded(Decimal(str(value)) * margin),) * 168
+               for name, value in (("Autopilot-style", max_load), ("VPA-style", vpa))}
+    targets.update(library_targets(samples, max_load))
+    return targets
+
+
+# Frozen shared-rule library (frozen/freezecand.json, fitted on cell a, t=2): estimator and margin
+# per name. Each is the Autopilot-style computation with another quantile, half-life or margin.
+LIBRARY = {"p95-114": (.95, 12, "1.14"), "p95-110": (.95, 12, "1.10"),
+           "p90-115": (.90, 12, "1.15"), "p95-slow": (.95, 72, "1.15")}
+
+
+def window_max(samples, half_life, q):
+    """Largest load-weighted decayed quantile over the final hour's twelve five-minute cutoffs."""
+    bounds = range(WEEK - HOUR + WINDOW, WEEK + 1, WINDOW)
+    estimates = (decayed_percentile(samples, t, half_life, q, True) for t in bounds)
+    return max(x for x in estimates if x is not None)
+
+
+def library_targets(samples, p95_12h):
+    raw = {(.95, 12): p95_12h}
+    targets = {}
+    for name, (q, half_life, margin) in LIBRARY.items():
+        if (q, half_life) not in raw:
+            raw[q, half_life] = window_max(samples, half_life, q)
+        targets[name] = (rounded(Decimal(str(raw[q, half_life])) * Decimal(margin)),) * 168
+    return targets
 
 
 def memory_targets(samples):

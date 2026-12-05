@@ -16,10 +16,11 @@ import json
 import os
 import sys
 from statistics import pstdev
+from bisect import bisect_right
 from pathlib import Path
 from types import MappingProxyType
 
-from policies import (ZONES, Forecast, InstanceLevels, average, choose, external, score, shrink,
+from policies import (LIBRARY, ZONES, Forecast, InstanceLevels, average, choose, external, score, shrink,
                       snap, track)
 from resources import PROFILE, PROFILES, Profile
 from trace import HOUR, frequency_hours, identities, initial, load_rows, time_at, week, matured_outcome
@@ -29,6 +30,56 @@ METHODS = ("P","E","E-fixedK","last-winner","refresh","matched","related","peer3
 
 
 TUNING_METHODS = ("P","E","refresh","matched")
+
+# Locked shared CPU rule (amendment-autopilot-primary.md): a class choice from the frozen cell-a/t=2
+# table, checked against the job's last closed report; shared Autopilot-style otherwise. The four
+# library rules are also scored, as fixed frontier points.
+AP = "Autopilot-style"
+CLASS_METHOD = "E-class"
+FROZEN = Path(__file__).resolve().with_name("frozen")/"freezecand.json"
+FROZEN_SHA256 = "9f50101da3e9cc94410aa6d03f007b91247e4980bbc30279fc7fc241f922df41"
+
+
+def methods(profile):
+    return METHODS + tuple(LIBRARY) + (CLASS_METHOD,) if profile.name == "cpu" else METHODS
+
+
+@cache
+def frozen_rule():
+    data = FROZEN.read_bytes()
+    if sha256(data).hexdigest() != FROZEN_SHA256:
+        raise ValueError(f"{FROZEN} differs from the locked rule")
+    rule = json.loads(data)
+    if rule["library"].keys() - {AP} != LIBRARY.keys():
+        raise ValueError("frozen library differs from policies.LIBRARY")
+    return rule, {(c["size"], c["replicas"]): c for c in rule["classes"]}
+
+
+def class_choice(fc, history, previous):
+    """E-class decision at issue: (method whose schedule is issued, reason, class, nominee)."""
+    rule, table = frozen_rule()
+    level = fc.external[AP][0]
+    group = (bisect_right(rule["size_edges"], level*history.exposure),
+             bisect_right(rule["replica_edges"], history.exposure/168))
+    entry = table.get(group)
+    nominee = entry["choice"] if entry else AP
+    if previous is None:
+        return AP, "first report", group, nominee
+    if nominee == AP or rule["selected_caps"] is None:
+        return AP, "class AP", group, nominee
+    if nominee not in fc.external:
+        return AP, "missing estimator", group, nominee
+    scores = previous.close_scores
+    if not scores or nominee not in scores or AP not in scores or not scores[AP].time or not scores[AP].count:
+        return AP, "no usable closed report", group, nominee
+    a, s = scores[AP], scores[nominee]
+    hcap, vcap = rule["selected_caps"]
+    own = ((s.r - a.r)/a.time, (s.hits - a.hits)/a.count, (s.v - vcap*a.v)/a.time)
+    n0 = rule["own_report_n0"]
+    dr, dh, vgap = [(n0*p + x)/(n0 + 1) for p, x in zip(entry["prior"], own)]
+    if dr < 0 and dh <= hcap and vgap <= 0:
+        return nominee, "own accepted", group, nominee
+    return AP, "own veto", group, nominee
 
 
 @dataclass(slots=True)
@@ -78,7 +129,7 @@ def issued_scores(truth, fc, schedules, starts, profile, evaluate):
     if not truth.covered or not truth.peaks:
         return {}, {}
     return ({p:evaluate(fc.schedule(p), starts["E"], profile).pair for p in profile.grid},
-            {m:evaluate(schedules[m], starts[m], profile) for m in METHODS})
+            {m:evaluate(schedules[m], starts[m], profile) for m in schedules})
 
 
 def three_peers(candidates, families):
@@ -461,7 +512,8 @@ def issue_policy(run, job, i, cell, t, ids, spread):
 def score_job(run, job, i, cell, t, h, forecast, outcomes, choice, archive, issue_archive, fixed_score=None):
     profile, prev, pooled = run.profile, run.prev, run.pooled
     s = initial(job,time_at(t)) if t==2 else prev[i].ends["E"]
-    starts = {m:(s if t==2 else prev[i].ends[m]) for m in METHODS}
+    names = methods(profile)
+    starts = {m:(s if t==2 else prev[i].ends[m]) for m in names}
     issue = dict(cell=cell,id=i,issue=time_at(t),starts=starts,vertical_scaling=scaling(job,time_at(t)))
     if s is None or not h.usable:
         if issue_archive:
@@ -472,7 +524,12 @@ def score_job(run, job, i, cell, t, h, forecast, outcomes, choice, archive, issu
     fc = forecast(profile)
     selected,meta = choice
     schedules = {m:(external(m,fc,starts[m]) if m in fc.external else fc.schedule(selected[m]))
-                 for m in METHODS}
+                 for m in names if m != CLASS_METHOD}
+    decision = None
+    if CLASS_METHOD in names:
+        decision = dict(zip(("choice","reason","group","nominee"),
+                            class_choice(fc, h, prev.get(i) if t==3 else None)))
+        schedules[CLASS_METHOD] = external(decision["choice"], fc, starts[CLASS_METHOD])
     if t==2:
         assert schedules["E"]==schedules["P"]
     # No method is passed current outcome: only now can the evaluator open its window.
@@ -480,7 +537,8 @@ def score_job(run, job, i, cell, t, h, forecast, outcomes, choice, archive, issu
         issue_archive(dict(**issue,action="issue",
             grid_start=starts["E"],policy={m:p for m,p in selected.items() if m not in fc.external},
             grid={str(p):transitions(fc.schedule(p)) for p in profile.grid},
-            issued={m:transitions(v) for m,v in schedules.items()}))
+            issued={m:transitions(v) for m,v in schedules.items()},
+            **({"class_rule":decision} if decision else {})))
     closed,f,closed_score,matured_score = outcomes()
     vector, close_scores = issued_scores(closed,fc,schedules,starts,profile,closed_score)
     if f is closed:
@@ -495,11 +553,13 @@ def score_job(run, job, i, cell, t, h, forecast, outcomes, choice, archive, issu
         outcome_vector=primary,excluded_us=f.observed_us-closed.observed_us)
     rec.metrics.update(vertical_scaling=issue["vertical_scaling"],starts=starts,issue=time_at(t),
         distinct=len({fc.schedule(a) for a in profile.grid}), prior_exposure=h.exposure)
+    if decision:
+        rec.metrics["class_rule"] = decision
     # A job can use an alloc without sharing its logical job identity.
     rec.metrics["seen_in_alloc"] = any(row[0] <= time_at(t) and row[5]
                                        for row in job.meta if len(row) > 5)
     for name in fc.external:
-        rec.policy.pop(name)  # A flat or historical rule is independent of P.
+        rec.policy.pop(name, None)  # A flat or historical rule is independent of P.
     if t==3 and evaluable and not run.compact:
         score_hindsight(rec, prev[i], profile, closed_score, matured_score)
     if archive:

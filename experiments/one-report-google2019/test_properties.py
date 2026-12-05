@@ -9,7 +9,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from policies import GRID
-from run import METHODS, replay
+from run import METHODS, methods, replay
+from resources import PROFILE
 from stats import ledger_entry
 from synthetic import large_rows, row
 from trace import ORIGIN, WINDOW, initial, load_rows, time_at, week
@@ -133,12 +134,12 @@ class Properties(unittest.TestCase):
             for e in entries:
                 t = 2 if e["issue"] == time_at(2) else 3
                 self.assertEqual(e["issued"], expected[t,e["id"]]["issued"])
-                self.assertEqual(set(e["issued"]), set(METHODS))
-                self.assertEqual(set(e["issued_scores"]), set(METHODS))
+                self.assertEqual(set(e["issued"]), set(methods(PROFILE)))
+                self.assertEqual(set(e["issued_scores"]), set(methods(PROFILE)))
                 self.assertEqual(e["audit"]["seen_in_alloc"], e["id"] % 3 != 0)
                 if t == 2:
                     self.assertEqual(e["issued_scores"]["E"], e["issued_scores"]["P"])
-                self.assertEqual(set(e["audit"]["starts"]), set(METHODS))
+                self.assertEqual(set(e["audit"]["starts"]), set(methods(PROFILE)))
                 self.assertEqual(set(e["grid"]), {str(p) for p in GRID})
                 self.assertEqual(set(e["scores"]), set(e["grid"]))
                 for schedule in [*e["grid"].values(), *e["issued"].values()]:

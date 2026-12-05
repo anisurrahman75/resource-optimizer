@@ -16,8 +16,9 @@ def score(r, hits=0, v=0.0, changes=0):
     return dict(r=r, hits=hits, count=168, v=v, time=168.0, changes=changes, cost=r, excess95=0.0)
 
 
-def entry(resource, cell, ident, e, base, issue_week=ae.ISSUE_WEEK, comparators=COMPARATORS):
-    scores = {"E": e, **{c: base for c in comparators}}
+def entry(resource, cell, ident, e, base, issue_week=ae.ISSUE_WEEK, comparators=COMPARATORS, grid_e=None):
+    # CPU tests the locked E-class rule; E (the grid selector) differs only when grid_e is given.
+    scores = {"E": grid_e or e, "E-class": e, **{c: base for c in comparators}}
     return dict(resource=resource, cell=cell, id=ident, issue=time_at(issue_week),
                 scores=scores, issued_scores=scores)
 
@@ -77,25 +78,25 @@ class Sequence(unittest.TestCase):
 
     def test_all_pass_without_per_instance(self):
         status, record = self.run_sequence(self.cells("cpu", .2), self.cells("memory", .2))
-        self.assertEqual(status, {"cpu/E-Autopilot-style": "passed",
-                                  f"cpu/E-{ae.PER_INSTANCE}": "not_applicable",
-                                  "cpu/E-refresh": "passed", "cpu/E-matched": "passed",
+        self.assertEqual(status, {"cpu/E-class-Autopilot-style": "passed",
+                                  f"cpu/E-class-{ae.PER_INSTANCE}": "not_applicable",
+                                  "cpu/E-class-refresh": "passed", "cpu/E-class-matched": "passed",
                                   "memory/E-Autopilot-style": "passed"})
         self.assertEqual(record["primary"], "passed")
 
     def test_small_saving_stops_at_primary(self):
         status, _ = self.run_sequence(self.cells("cpu", .05), self.cells("memory", .2))
-        self.assertEqual(status["cpu/E-Autopilot-style"], "point_criterion_unmet")
-        for name in ("cpu/E-refresh", "cpu/E-matched", "memory/E-Autopilot-style"):
+        self.assertEqual(status["cpu/E-class-Autopilot-style"], "point_criterion_unmet")
+        for name in ("cpu/E-class-refresh", "cpu/E-class-matched", "memory/E-Autopilot-style"):
             self.assertEqual(status[name], "not_reached")
 
     def test_per_instance_capability_requires_its_comparator(self):
         cpu = self.cells("cpu", .2, comparators=("Autopilot-style", "refresh", "matched"))
         status, _ = self.run_sequence(cpu, self.cells("memory", .2), per_instance=True)
-        self.assertEqual(status[f"cpu/E-{ae.PER_INSTANCE}"], "unevaluable")
-        self.assertEqual(status["cpu/E-refresh"], "not_reached")
+        self.assertEqual(status[f"cpu/E-class-{ae.PER_INSTANCE}"], "unevaluable")
+        self.assertEqual(status["cpu/E-class-refresh"], "not_reached")
         status, _ = self.run_sequence(self.cells("cpu", .2), self.cells("memory", .2), per_instance=True)
-        self.assertEqual(status[f"cpu/E-{ae.PER_INSTANCE}"], "passed")
+        self.assertEqual(status[f"cpu/E-class-{ae.PER_INSTANCE}"], "passed")
 
     def test_deferred_memory_is_not_applicable(self):
         status, _ = self.run_sequence(self.cells("cpu", .2))
@@ -106,9 +107,21 @@ class Sequence(unittest.TestCase):
     def test_extra_changes_fail_harm(self):
         cpu = self.cells("cpu", .2)
         for row in cpu:
-            row["issued_scores"]["E"] = dict(row["issued_scores"]["E"], changes=3)
+            row["issued_scores"]["E-class"] = dict(row["issued_scores"]["E-class"], changes=3)
         status, _ = self.run_sequence(cpu, self.cells("memory", .2))
-        self.assertEqual(status["cpu/E-Autopilot-style"], "excess_harm")
+        self.assertEqual(status["cpu/E-class-Autopilot-style"], "excess_harm")
+
+    def test_cpu_judges_e_class_not_grid_e(self):
+        cpu = self.cells("cpu", 0.0)
+        for row in cpu:
+            row["issued_scores"]["E"] = dict(row["issued_scores"]["E"], r=row["issued_scores"]["E"]["r"]*.5)
+        status, record = self.run_sequence(cpu, self.cells("memory", .2))
+        self.assertEqual(status["cpu/E-class-Autopilot-style"], "point_criterion_unmet")
+        self.assertEqual(record["contrasts"][0]["method"], "E-class")
+        for row in cpu:
+            del row["issued_scores"]["E-class"]
+        status, _ = self.run_sequence(cpu, self.cells("memory", .2))
+        self.assertEqual(status["cpu/E-class-Autopilot-style"], "unevaluable")
 
     def test_load_filters_week_cells_and_resource(self):
         rows = self.cells("cpu", .2, n=3)

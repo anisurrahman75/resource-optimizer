@@ -1,0 +1,396 @@
+{
+  "bins": "bisect_right on both edge lists",
+  "cell": "a",
+  "classes": [
+    {
+      "choice": "p95-114",
+      "jobs": 1076,
+      "prior": [
+        -5.975661641455091e-07,
+        0.00045289163677073,
+        -7.54180909239497e-07
+      ],
+      "replicas": 0,
+      "size": 1
+    },
+    {
+      "choice": "p95-114",
+      "jobs": 925,
+      "prior": [
+        -7.310677239829668e-06,
+        0.001633557055192203,
+        -6.4965519594656e-07
+      ],
+      "replicas": 0,
+      "size": 2
+    },
+    {
+      "choice": "p95-110",
+      "jobs": 8,
+      "prior": [
+        -1.5709353501246055e-05,
+        0.0023626340340461623,
+        -8.457125495026947e-09
+      ],
+      "replicas": 1,
+      "size": 2
+    },
+    {
+      "choice": "p95-114",
+      "jobs": 297,
+      "prior": [
+        -5.6209413426267006e-05,
+        0.002497873432078096,
+        -6.748716072735636e-07
+      ],
+      "replicas": 0,
+      "size": 3
+    },
+    {
+      "choice": "p95-114",
+      "jobs": 120,
+      "prior": [
+        -2.356099745938143e-06,
+        0.00024011803258665415,
+        -7.637935937084512e-08
+      ],
+      "replicas": 1,
+      "size": 3
+    },
+    {
+      "choice": "Autopilot-style",
+      "jobs": 4,
+      "prior": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "replicas": 2,
+      "size": 3
+    },
+    {
+      "choice": "Autopilot-style",
+      "jobs": 92,
+      "prior": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "replicas": 0,
+      "size": 4
+    },
+    {
+      "choice": "p95-114",
+      "jobs": 123,
+      "prior": [
+        -5.6957093315300904e-05,
+        0.001994445920730265,
+        -7.790238131566728e-07
+      ],
+      "replicas": 1,
+      "size": 4
+    },
+    {
+      "choice": "p95-slow",
+      "jobs": 12,
+      "prior": [
+        -2.2749481000023735e-05,
+        -0.004887389748274158,
+        -7.817712218714497e-07
+      ],
+      "replicas": 2,
+      "size": 4
+    },
+    {
+      "choice": "p95-slow",
+      "jobs": 9,
+      "prior": [
+        -0.0050599912363320275,
+        -0.0002803083391730904,
+        -4.8421489978155416e-05
+      ],
+      "replicas": 0,
+      "size": 5
+    },
+    {
+      "choice": "p95-slow",
+      "jobs": 51,
+      "prior": [
+        -0.00039121707524725674,
+        -0.0007765333220254533,
+        -2.20234830385691e-05
+      ],
+      "replicas": 1,
+      "size": 5
+    },
+    {
+      "choice": "p95-114",
+      "jobs": 45,
+      "prior": [
+        -0.0001681111554792743,
+        0.0022546706234568845,
+        -2.5306522061127283e-08
+      ],
+      "replicas": 2,
+      "size": 5
+    },
+    {
+      "choice": "Autopilot-style",
+      "jobs": 9,
+      "prior": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "replicas": 3,
+      "size": 5
+    }
+  ],
+  "code_sha256": "c3fe150ae3631cfb167c29d85046ec98743bfe767faa8cbd3172662a6fc6e489",
+  "cv": [
+    {
+      "buffered_volume_upper95": -4.0492765845680613e-07,
+      "caps": null,
+      "changes_upper95": 0.0,
+      "delta_hit_fraction": 0.0,
+      "eligible": true,
+      "extra_changes": 0.0,
+      "families": 2630,
+      "hit_upper95": 0.0,
+      "jobs": 2771,
+      "saving": 0.0,
+      "saving_ci95": [
+        0.0,
+        0.0
+      ],
+      "volume_gap_per_hour": -8.641505758184243e-07,
+      "volume_upper95": -5.061595730710075e-07
+    },
+    {
+      "buffered_volume_upper95": -1.0596415466338593e-07,
+      "caps": [
+        0.0,
+        1.0
+      ],
+      "changes_upper95": 0.0,
+      "delta_hit_fraction": 0.0025433118711222385,
+      "eligible": true,
+      "extra_changes": 0.0,
+      "families": 2630,
+      "hit_upper95": 0.005943689956324421,
+      "jobs": 2771,
+      "saving": 0.0020028827051686666,
+      "saving_ci95": [
+        -0.00045865291597935805,
+        0.006173024637696067
+      ],
+      "volume_gap_per_hour": -6.716281980735643e-07,
+      "volume_upper95": -2.2174076274906142e-07
+    },
+    {
+      "buffered_volume_upper95": -1.313266458948363e-07,
+      "caps": [
+        0.0025,
+        1.025
+      ],
+      "changes_upper95": 0.0,
+      "delta_hit_fraction": 0.00269168817268034,
+      "eligible": true,
+      "extra_changes": 0.0,
+      "families": 2630,
+      "hit_upper95": 0.006051153527581665,
+      "jobs": 2771,
+      "saving": 0.003928774036878707,
+      "saving_ci95": [
+        0.0009061875240412884,
+        0.008376568732893674
+      ],
+      "volume_gap_per_hour": -1.1847383071851531e-06,
+      "volume_upper95": -2.4882199458978227e-07
+    },
+    {
+      "buffered_volume_upper95": -5.146658806302908e-09,
+      "caps": [
+        0.005,
+        1.05
+      ],
+      "changes_upper95": 0.0,
+      "delta_hit_fraction": 0.003096566059378775,
+      "eligible": true,
+      "extra_changes": 0.0,
+      "families": 2630,
+      "hit_upper95": 0.006509975448946696,
+      "jobs": 2771,
+      "saving": 0.0061557072220023825,
+      "saving_ci95": [
+        0.003049572488170683,
+        0.011171706262337128
+      ],
+      "volume_gap_per_hour": -1.0496055460685064e-06,
+      "volume_upper95": -1.2330517460522325e-07
+    },
+    {
+      "buffered_volume_upper95": 2.179546279490434e-08,
+      "caps": [
+        0.0075,
+        1.075
+      ],
+      "changes_upper95": 0.0,
+      "delta_hit_fraction": 0.00318645999952488,
+      "eligible": false,
+      "extra_changes": 0.0,
+      "families": 2630,
+      "hit_upper95": 0.0066104374786746375,
+      "jobs": 2771,
+      "saving": 0.005856035606380728,
+      "saving_ci95": [
+        0.0028741886168990854,
+        0.010584726907192641
+      ],
+      "volume_gap_per_hour": -1.0169699985078166e-06,
+      "volume_upper95": -1.0189675905533212e-07
+    },
+    {
+      "buffered_volume_upper95": 1.3190773767189694e-07,
+      "caps": [
+        0.01,
+        1.1
+      ],
+      "changes_upper95": 0.0,
+      "delta_hit_fraction": 0.0033144740214010714,
+      "eligible": false,
+      "extra_changes": 0.0,
+      "families": 2630,
+      "hit_upper95": 0.006727316925596654,
+      "jobs": 2771,
+      "saving": 0.00968887868652188,
+      "saving_ci95": [
+        0.006942693583021867,
+        0.013093382635256308
+      ],
+      "volume_gap_per_hour": -3.4424287519513883e-07,
+      "volume_upper95": 9.463536065890128e-09
+    }
+  ],
+  "draws": 2000,
+  "fallback": "Autopilot-style",
+  "features": [
+    "issued AP level * lookback observed hours",
+    "lookback observed hours / 168"
+  ],
+  "fit": "min sum R subject to sum dH <= hcap*N and sum V_E <= vcap*sum V_AP",
+  "folds": 5,
+  "folds_method": "sorted t=3 family roots shuffled by seed, round robin on t=2 roots",
+  "forecast": "max of final 12 five-minute cutoff load-weighted quantiles; multiply margin; ceil to 1e-4",
+  "grid": [
+    [
+      0.0,
+      1.0
+    ],
+    [
+      0.0025,
+      1.025
+    ],
+    [
+      0.005,
+      1.05
+    ],
+    [
+      0.0075,
+      1.075
+    ],
+    [
+      0.01,
+      1.1
+    ]
+  ],
+  "hit_buffer_cap": 0.008,
+  "initial_state": "first deployment at t=3 from previous issued shared AP",
+  "inputs_sha256": {
+    "family-a.json": "ff03ea0049ffe26b735059c9e0df02c887d7dc5c074e979dabbed82c824cc030",
+    "pilot_ledger": "313df6355297dd6ec3e3d628ee1e5a12f36c4e0b58b40055a5ca6a9a7b244fa8",
+    "t1-0.jsonl": "8c0c2a7cd47672d7190ff59390b4785dcf62eab334227d83003a36c00867cab1",
+    "t1-1.jsonl": "0fb93900bfff929915687952decbcfe660db3038b7011b692a4d8853f2208fac",
+    "t1-10.jsonl": "44c1912247ad9a963c3cf97ec7d9d48a4e5f5a2176939d27998394e75912af7d",
+    "t1-11.jsonl": "fe343bbadc49a59e63c4184db0431e5d3d4feb9c7c80e4ff0bde9dcaf4ba02c1",
+    "t1-12.jsonl": "95c6aac91a62ba7eaae01e1b01c9f104b11051f0267ef0c435bd480b4966d49e",
+    "t1-13.jsonl": "3d49c0ed247c0cdbe31681246aa2a7e30dbb430bcf5699d2c1d1517b2b0bc458",
+    "t1-14.jsonl": "6ebb56ea955978362a7cdc8dfecbce116cdd117e0e221b033c940b12b7b24c8a",
+    "t1-15.jsonl": "a3ca4fe367096f2385f750834a3a23b5decad88d54eca14861abdc382fa182f9",
+    "t1-2.jsonl": "cb9e428a7d3d755ee7c8c0c80a5c7809a9edce117bba37035646632c0ee57d57",
+    "t1-3.jsonl": "1f51e821de23dda013338f0a30e540122013dea87ce9b2c232f7b5d314db7b5b",
+    "t1-4.jsonl": "1ee705f44b1d14900a11a3da8205306b0be3bb3510351cdec06e82e12c684250",
+    "t1-5.jsonl": "de9b141ca6f43ae8c0af898b387d9144c2c465a76e7001c5381a6a41f949f391",
+    "t1-6.jsonl": "954ac9e95bee2f7949b2f93806964bf2b962a1f1367aa00cf4020b1da8364343",
+    "t1-7.jsonl": "d6449da8a5552aa751fa79cb3cf4f991c80e61b4f773b3418865fc04dab5a5af",
+    "t1-8.jsonl": "3c79f2d5fae88e06adca9871823f615ed58fe9a716b9161c9c095d0b9a3306bc",
+    "t1-9.jsonl": "d4c00577923eed2769c855fb787e06d15480ec461d0f2e306c0796a6dd816d12",
+    "t2-0.jsonl": "f43b05a204ffedc96cca1b3b5dabd4a1c1238e44c09037eb272d47f2a4633210",
+    "t2-1.jsonl": "7d6b92866c56b75e2654909c1c54ed4b0fec3356fb352628dde6b8be2d943913",
+    "t2-2.jsonl": "face450ef2044c22fafd4452c682544a78b3058d5d1048fdc1e6d7c9e9444e4d",
+    "t2-3.jsonl": "9f4662d952a21b72de68e4819aac34e1d3426f44b1be13c1e6902e6cf1174f6e",
+    "t2-4.jsonl": "c7ae7fe7f645f4d9fa17e76725848dcfd698b9a10c666ce46b0584a41bd50c9a",
+    "t2-5.jsonl": "1f3857ab3a371b9d4eb553bbd07689fc5142987d957a7099e90948c41ebf5b69",
+    "t2-6.jsonl": "c773b0d8f0f3e4d71bb7c7bb071e449f5e9b85ed133adc9b2fd31e542555b05b",
+    "t2-7.jsonl": "908df906b838c5fb6c31e1f02cc54aba4e8498e20b3233dc8c8f8ac119378871",
+    "t3-0.jsonl": "57de5bdf3846e7e72d50d99496fc56f4889fbf4df05532162bd80b2a6b3f1f36",
+    "t3-1.jsonl": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "t3-2.jsonl": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "library": {
+    "Autopilot-style": [
+      "q0.95_hl12_lw",
+      1.15
+    ],
+    "p90-115": [
+      "q0.9_hl12_lw",
+      1.15
+    ],
+    "p95-110": [
+      "q0.95_hl12_lw",
+      1.1
+    ],
+    "p95-114": [
+      "q0.95_hl12_lw",
+      1.14
+    ],
+    "p95-slow": [
+      "q0.95_hl72_lw",
+      1.15
+    ]
+  },
+  "own": "(2*class prior + last closed report rates)/3; accept iff dR<0, dH<=hcap, Vgap<=0",
+  "own_report_n0": 2,
+  "prior_order": [
+    "delta R / hours",
+    "delta hits / count",
+    "(V_E - vcap*V_AP) / hours"
+  ],
+  "replica_edges": [
+    10,
+    100,
+    1000
+  ],
+  "seed": 20261124,
+  "selected_caps": [
+    0.005,
+    1.05
+  ],
+  "selection": "loosest eligible nested caps; null = AP only",
+  "size_edges": [
+    0.01,
+    0.1,
+    1,
+    10,
+    100
+  ],
+  "tie_order": [
+    "Autopilot-style",
+    "p95-114",
+    "p95-110",
+    "p90-115",
+    "p95-slow"
+  ],
+  "training_issue_week": 2,
+  "volume_buffer_ratio": 1.08
+}

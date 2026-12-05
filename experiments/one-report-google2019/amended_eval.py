@@ -35,6 +35,8 @@ AMENDMENT = HERE.parents[1]/"research"/"design"/"amendment-autopilot-primary.md"
 AUTOPILOT_REDUCTION = Fraction(1, 10)
 ISSUE_WEEK = 3          # issued at day 21, scored through day 28
 PER_INSTANCE = "Autopilot-style-instance"
+# The method under test: the locked shared CPU rule (run.CLASS_METHOD); memory keeps E.
+METHOD = {"cpu": "E-class", "memory": "E"}
 
 # (resource, comparator, minimum point reduction, requires per-instance capability)
 SEQUENCE = (
@@ -93,7 +95,8 @@ def evaluate(ledgers, per_instance, draws, cells=None):
     loaded = {r: load(p, r, cells=cells) for r, p in ledgers.items() if p}
     contrasts, reached = [], True
     for resource, comparator, minimum, needs_capability in SEQUENCE:
-        name = f"{resource}/E-{comparator}"
+        method = METHOD[resource]
+        name = f"{resource}/{method}-{comparator}"
         if (needs_capability and not per_instance) or (resource == "memory" and not ledgers.get("memory")):
             contrasts.append(dict(contrast=name, status="not_applicable"))
             continue
@@ -101,18 +104,18 @@ def evaluate(ledgers, per_instance, draws, cells=None):
             contrasts.append(dict(contrast=name, status="not_reached"))
             continue
         data = loaded.get(resource)
-        if not data or any(comparator not in rec.result or "E" not in rec.result for _, _, rec in data):
+        if not data or any(comparator not in rec.result or method not in rec.result for _, _, rec in data):
             contrasts.append(dict(contrast=name, status="unevaluable",
-                                  reason="no ledger" if not data else f"{comparator} or E missing"))
+                                  reason="no ledger" if not data else f"{comparator} or {method} missing"))
             reached = False
             continue
         profile = PROFILES[resource]
-        result = stats.compare(data, comparator, draws, profile=profile)
+        result = stats.compare(data, comparator, draws, method=method, profile=profile)
         status = decide(result, minimum, profile)
-        contrasts.append(dict(contrast=name, status=status, min_reduction=minimum,
+        contrasts.append(dict(contrast=name, method=method, status=status, min_reduction=minimum,
                               harm_limits=profile.harm_limits, collections=len(data),
                               protected_gate_status=result["gate_status"],
-                              leave_largest_job=largest_job_sensitivity(data, comparator),
+                              leave_largest_job=largest_job_sensitivity(data, comparator, method),
                               **{k: result[k] for k in ("point", "reduction_interval", "upper", "lower_harm",
                                                          "per_cell", "leave_out", "totals", "undefined_draws")}))
         reached = status == "passed"
