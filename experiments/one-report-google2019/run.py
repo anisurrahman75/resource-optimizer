@@ -523,8 +523,13 @@ def score_job(run, job, i, cell, t, h, forecast, outcomes, choice, archive, issu
         return
     fc = forecast(profile)
     selected,meta = choice
-    schedules = {m:(external(m,fc,starts[m]) if m in fc.external else fc.schedule(selected[m]))
-                 for m in names if m != CLASS_METHOD}
+    def issued(m):
+        if m in fc.external:
+            return external(m,fc,starts[m])
+        if m in LIBRARY:  # absent library estimator: issue Autopilot-style; class_choice reports it
+            return external(AP,fc,starts[m])
+        return fc.schedule(selected[m])
+    schedules = {m:issued(m) for m in names if m != CLASS_METHOD}
     decision = None
     if CLASS_METHOD in names:
         decision = dict(zip(("choice","reason","group","nominee"),
@@ -590,7 +595,9 @@ def score_job(run, job, i, cell, t, h, forecast, outcomes, choice, archive, issu
         rec.result = {}
         rec.metrics = {}
         rec.actual = None
-        rec.close_scores = {m:close_scores[m] for m in ("Q-grid","Q-cont")} if vector else {}
+        # The tuning carry plus what class_choice reads from the previous report.
+        keep = ("Q-grid","Q-cont",AP,*LIBRARY)
+        rec.close_scores = {m:close_scores[m] for m in keep if m in close_scores} if vector else {}
     if vector and t == 2:
         run.today[i] = rec
     if evaluable and (not run.compact or t == 3):

@@ -60,5 +60,42 @@ class ClassRule(unittest.TestCase):
         self.assertTrue(all(len(v) == 168 and len(set(v)) == 1 for v in targets.values()))
 
 
+def issued_choices(compact=False, targets=None):
+    """class_rule decisions from the issue archive of a fixture replay, keyed by (week, id)."""
+    from unittest.mock import patch
+    import policies
+    from test_properties import fixture
+    from trace import load_rows
+    from resources import CPU
+    seen = {}
+    def archive(entry):
+        if "class_rule" in entry:
+            seen[entry["issue"], entry["id"]] = (entry["class_rule"]["choice"], entry["class_rule"]["reason"])
+    with patch.object(policies, "histogram_targets", targets or policies.histogram_targets):
+        run._replay_cohort(load_rows(fixture(12)), [CPU], "a", "a", None if compact else 1, None, archive,
+                           {}, False, False, False, compact=compact)
+    return seen
+
+
+class ReplayRule(unittest.TestCase):
+    def test_compact_replay_issues_the_same_choices(self):
+        # Compact mode must keep the Autopilot and library close scores that the own-report check reads.
+        full = issued_choices()
+        self.assertIn(("p95-114", "own accepted"), full.values())
+        compact = issued_choices(compact=True)
+        self.assertEqual({k: v for k, v in compact.items() if k in full}, {k: v for k, v in full.items() if k in compact})
+
+    def test_missing_library_estimator_falls_back_to_autopilot(self):
+        import policies
+        original = policies.histogram_targets
+        def without(*args):
+            targets = original(*args)
+            targets.pop("p95-114", None)
+            return targets
+        choices = issued_choices(targets=without)
+        self.assertIn(("Autopilot-style", "missing estimator"), choices.values())
+        self.assertNotIn("p95-114", {c for c, _ in choices.values()})
+
+
 if __name__ == "__main__":
     unittest.main()

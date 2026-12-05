@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 import unittest
+import unittest.mock
 from fractions import Fraction
 from pathlib import Path
 
@@ -91,12 +92,22 @@ class Sequence(unittest.TestCase):
             self.assertEqual(status[name], "not_reached")
 
     def test_per_instance_capability_requires_its_comparator(self):
+        # A per-instance method needs its comparator; missing it stops the sequence.
+        with unittest.mock.patch.dict(ae.METHOD, cpu="E"):
+            cpu = self.cells("cpu", .2, comparators=("Autopilot-style", "refresh", "matched"))
+            status, _ = self.run_sequence(cpu, self.cells("memory", .2), per_instance=True)
+            self.assertEqual(status[f"cpu/E-{ae.PER_INSTANCE}"], "unevaluable")
+            self.assertEqual(status["cpu/E-refresh"], "not_reached")
+            status, _ = self.run_sequence(self.cells("cpu", .2), self.cells("memory", .2), per_instance=True)
+            self.assertEqual(status[f"cpu/E-{ae.PER_INSTANCE}"], "passed")
+
+    def test_shared_rule_ignores_per_instance_capability(self):
+        # The locked E-class issues shared levels: the flag can neither run nor block the per-instance test.
         cpu = self.cells("cpu", .2, comparators=("Autopilot-style", "refresh", "matched"))
-        status, _ = self.run_sequence(cpu, self.cells("memory", .2), per_instance=True)
-        self.assertEqual(status[f"cpu/E-class-{ae.PER_INSTANCE}"], "unevaluable")
-        self.assertEqual(status["cpu/E-class-refresh"], "not_reached")
-        status, _ = self.run_sequence(self.cells("cpu", .2), self.cells("memory", .2), per_instance=True)
-        self.assertEqual(status[f"cpu/E-class-{ae.PER_INSTANCE}"], "passed")
+        status, record = self.run_sequence(cpu, per_instance=True)
+        self.assertEqual(status[f"cpu/E-class-{ae.PER_INSTANCE}"], "not_applicable")
+        self.assertEqual(status["cpu/E-class-refresh"], "passed")
+        self.assertEqual(status["cpu/E-class-matched"], "passed")
 
     def test_deferred_memory_is_not_applicable(self):
         status, _ = self.run_sequence(self.cells("cpu", .2))

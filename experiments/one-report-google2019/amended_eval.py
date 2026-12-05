@@ -37,6 +37,8 @@ ISSUE_WEEK = 3          # issued at day 21, scored through day 28
 PER_INSTANCE = "Autopilot-style-instance"
 # The method under test: the locked shared CPU rule (run.CLASS_METHOD); memory keeps E.
 METHOD = {"cpu": "E-class", "memory": "E"}
+# Methods that issue one shared level per job: the per-instance contrast never applies to them.
+SHARED_METHODS = frozenset({"E-class"})
 
 # (resource, comparator, minimum point reduction, requires per-instance capability)
 SEQUENCE = (
@@ -97,6 +99,10 @@ def evaluate(ledgers, per_instance, draws, cells=None):
     for resource, comparator, minimum, needs_capability in SEQUENCE:
         method = METHOD[resource]
         name = f"{resource}/{method}-{comparator}"
+        if needs_capability and per_instance and method in SHARED_METHODS:
+            contrasts.append(dict(contrast=name, status="not_applicable",
+                                  reason=f"{method} issues one shared level per job"))
+            continue
         if (needs_capability and not per_instance) or (resource == "memory" and not ledgers.get("memory")):
             contrasts.append(dict(contrast=name, status="not_applicable"))
             continue
