@@ -540,7 +540,23 @@ class ProtocolTest(unittest.TestCase):
         self.assertIn("only through cpu_protocol.py stage",result.stderr)
         self.assertFalse((root/"direct").exists())
         cpu("finalize",error="complete.json")
-        for cell in "defgh":
+        # An evaluation interrupted after opening keeps its evidence; a retry needs a reason and the same receipt.
+        cpu("stage","evaluate","d",error="must be positive",ONE_REPORT_WORKERS="0")
+        failed = results/"staged/d/failed-1"
+        self.assertTrue((failed/"opened").exists())
+        self.assertEqual(oct(failed.stat().st_mode & 0o777),"0o700")
+        self.assertIn("CalledProcessError",json.loads((failed/"attempt.json").read_text())["error"])
+        cpu("stage","evaluate","d",error="--retry needs a reason")
+        cpu("stage","evaluate","e","--retry","nothing to repeat",error="needs an earlier attempt")
+        receipt = results/"cpu/extraction-audit-d/passed.json"
+        before = receipt.read_bytes()
+        receipt.write_bytes(before+b" ")
+        cpu("stage","evaluate","d","--retry","corrected receipt",error="changed after its outcomes were opened")
+        receipt.write_bytes(before)
+        cpu("stage","evaluate","d","--retry","fixture worker failure")
+        log = [json.loads(x) for x in (results/"staged/stages.log").read_text().splitlines()]
+        self.assertEqual([(e["cell"],e["attempt"]) for e in log if e["cell"]=="d"],[("d",1),("d",2)])
+        for cell in "efgh":
             cpu("stage","evaluate",cell)
         cpu("stage","evaluate","d",error="FileExistsError")
         part = results/"staged/e/part/ledger.ndjson"
