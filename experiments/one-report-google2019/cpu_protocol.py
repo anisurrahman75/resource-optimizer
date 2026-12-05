@@ -520,6 +520,35 @@ def mark_stage_opened(stage, cell):
     fsync_dir(work)
 
 
+GB = 1 << 30
+
+
+def disk_gate(cell):
+    """Refuse a stage, before it claims anything, if one cell's replay cannot fit. Estimates are from cell a:
+    the row spool is ~1.7x the audited snapshot (120 GB for 73 GB) and the part (diagnostics, records, journals)
+    ~0.2x. ONE_REPORT_SCRATCH_COMPRESSION is the physical compression of the scratch filesystem (the zstd loop
+    at /srv/rnd/z measured ~3x; default 1, i.e. none assumed); its physical growth lands on the root disk, which
+    must stay below 80%."""
+    snapshot = snapshot_dir(cell, "cpu")
+    size = sum(q.stat().st_size for q in snapshot.rglob("*") if q.is_file())
+    margin = float(os.environ.get("ONE_REPORT_DISK_MARGIN_GB", "10"))*GB
+    scratch = Path(os.environ.get("ONE_REPORT_SCRATCH") or ROOT/".state")
+    scratch.mkdir(parents=True, exist_ok=True)
+    spool = 1.7*size
+    problems = []
+    if shutil.disk_usage(scratch).free < spool + margin:
+        problems.append(f"scratch {scratch} needs {(spool+margin)/GB:.0f} GB free")
+    if shutil.disk_usage(RESULTS).free < .2*size + margin:
+        problems.append(f"results need {(.2*size+margin)/GB:.0f} GB free")
+    physical = spool/float(os.environ.get("ONE_REPORT_SCRATCH_COMPRESSION", "1"))
+    root = shutil.disk_usage("/")
+    if os.stat(scratch).st_dev == os.stat("/").st_dev or str(scratch.resolve()).startswith("/srv/rnd/z"):
+        if (root.used + physical)/root.total > .80:
+            problems.append(f"the root disk would exceed 80% ({(root.used+physical)/root.total:.0%})")
+    if problems:
+        raise ValueError(f"disk gate for {cell}: " + "; ".join(problems))
+
+
 def stage(kind, cell, retry=None):
     """Run one stage: kind "fit" (b, c) or "evaluate" (d..h, after open-campaign)."""
     run_stage = dict(fit="fit-cell", evaluate="evaluate-cell")[kind]
@@ -548,6 +577,7 @@ def stage(kind, cell, retry=None):
         if not mine and retry is not None:
             raise ValueError(f"--retry needs an earlier attempt of {cell}")
         protocol.audited(cell)  # validate the receipt against its snapshot before binding it
+        disk_gate(cell)
         current = receipt(cell)
         opened = [e for e in mine if (STAGED/cell/f"failed-{e['attempt']}"/"opened").exists()]
         if opened and current != opened[0]["receipt"]:

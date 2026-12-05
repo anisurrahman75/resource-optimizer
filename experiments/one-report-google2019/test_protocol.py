@@ -525,6 +525,8 @@ class ProtocolTest(unittest.TestCase):
         cpu("stage","evaluate","d",error="open the campaign")
         cpu("stage","fit","d",error="does not take cell d")
         cpu("reduce-fit",error="complete.json")
+        cpu("stage","fit","b",error="disk gate for b",ONE_REPORT_DISK_MARGIN_GB="1e9")   # refused before any claim
+        self.assertFalse((results/"staged/stages.log").exists())
         cpu("stage","fit","b")
         cpu("stage","fit","b",error="FileExistsError")
         cpu("stage","fit","c")
