@@ -190,11 +190,7 @@ def write_claims(entries, first):
             os.link(staged, CLAIM)  # FileExistsError: outcomes were already opened once
         else:
             os.replace(staged, CLAIM)
-    directory = os.open(RESULTS, os.O_RDONLY)
-    try:
-        os.fsync(directory)  # the claim's directory entry is durable before any scoring starts
-    finally:
-        os.close(directory)
+    fsync_dir(RESULTS)  # the claim's directory entry is durable before any scoring starts
 
 
 def preserve(work, attempt, error):
@@ -270,10 +266,28 @@ def check_claim():
         raise ValueError("the claimed attempt directory is missing") from None
 
 
+def fsync_dir(path):
+    directory = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
 def mark_opened():
-    """run.py calls this after verifying its inputs and before scoring: from here outcomes are open."""
-    with (attempt_dir(claims()[-1]["attempt"])/"opened").open("x") as f:
+    """run.py calls this after verifying its inputs and before scoring: from here outcomes are open.
+
+    The receipts must still be the claimed ones, so a correction made during loading fails this attempt before
+    any outcome is opened (and a retry may rebind it). The marker is durable before scoring starts."""
+    entry = claims()[-1]
+    if entry["inputs"] != audit_digests():
+        raise ValueError("b-h audit receipts changed during the attempt; nothing was scored")
+    work = attempt_dir(entry["attempt"])
+    with (work/"opened").open("x") as f:
         f.write(datetime.now(timezone.utc).isoformat() + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    fsync_dir(work)
 
 
 def confirm(retry=None):
@@ -312,6 +326,8 @@ def confirm(retry=None):
                 raise ValueError("decision record covers different cells")
             if verify_freeze() != (freeze_digest, "cpu") or claims()[-1]["inputs"] != audit_digests():
                 raise ValueError("freeze or inputs changed during confirmation")
+            for cell in SCORED_CELLS:  # rehash every snapshot: the replayed files must still be the audited ones
+                protocol.audited(cell)
             files = [p for p in out.rglob("*") if p.is_file()]
             writejson(out/"confirmation.json", dict(scope="cpu", freeze_sha256=freeze_digest, attempt=attempt,
                       primary=decisions["primary"],

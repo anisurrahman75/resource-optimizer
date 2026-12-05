@@ -431,6 +431,17 @@ class ProtocolTest(unittest.TestCase):
                 direct("claim lock",pass_fds=(other.fileno(),),ONE_REPORT_CONFIRM_TOKEN="lost",
                        ONE_REPORT_CONFIRM_LOCK_FD=str(other.fileno()))   # a descriptor, but not the lock
         cpu("confirm",error="FileExistsError")
+        # A receipt corrected while the scorer loads fails the attempt before anything is opened.
+        receipt = results/"cpu/extraction-audit-d/passed.json"
+        before = receipt.read_bytes()
+        (results/".confirm-attempt-1").mkdir(mode=0o700)
+        receipt.write_bytes(before+b" ")
+        opening = subprocess.run([sys.executable,"-B","-c","import cpu_protocol; cpu_protocol.mark_opened()"],
+                                 cwd=exp,env=dict(env,ONE_REPORT_RESOURCE="cpu"),capture_output=True,text=True)
+        self.assertIn("nothing was scored",opening.stderr)
+        self.assertFalse((results/".confirm-attempt-1/opened").exists())
+        receipt.write_bytes(before)
+        (results/".confirm-attempt-1").rmdir()
         cpu("confirm","--retry"," ",error="needs a reason")
         holder = subprocess.Popen([sys.executable,"-c","import fcntl,sys,time;f=open(sys.argv[1],'a');"
                                    "fcntl.flock(f,fcntl.LOCK_EX);print('held',flush=True);time.sleep(120)",
@@ -454,8 +465,6 @@ class ProtocolTest(unittest.TestCase):
         (abandoned/"partial.ndjson").write_text("x\n")
         # A corrected receipt may be rebound while no attempt has opened outcomes. This attempt then fails
         # inside the replay, after opening, and keeps its evidence, hashed, under confirmation-failed-N.
-        receipt = results/"cpu/extraction-audit-d/passed.json"
-        before = receipt.read_bytes()
         receipt.write_bytes(before+b" ")
         cpu("confirm","--retry","fixture worker failure",error="must be positive",ONE_REPORT_WORKERS="0")
         swept = json.loads((results/"confirmation-failed-1/attempt.json").read_text())
