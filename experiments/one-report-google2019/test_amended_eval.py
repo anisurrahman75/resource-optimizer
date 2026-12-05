@@ -97,9 +97,11 @@ class Sequence(unittest.TestCase):
         status, _ = self.run_sequence(self.cells("cpu", .2), self.cells("memory", .2), per_instance=True)
         self.assertEqual(status[f"cpu/E-{ae.PER_INSTANCE}"], "passed")
 
-    def test_missing_memory_ledger_is_unevaluable(self):
+    def test_deferred_memory_is_not_applicable(self):
         status, _ = self.run_sequence(self.cells("cpu", .2))
-        self.assertEqual(status["memory/E-Autopilot-style"], "unevaluable")
+        self.assertEqual(status["memory/E-Autopilot-style"], "not_applicable")
+        empty, _ = self.run_sequence(self.cells("cpu", .2), [])
+        self.assertEqual(empty["memory/E-Autopilot-style"], "unevaluable")  # supplied but empty
 
     def test_extra_changes_fail_harm(self):
         cpu = self.cells("cpu", .2)

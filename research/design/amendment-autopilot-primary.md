@@ -13,7 +13,12 @@ On that pilot E reserved 4.9% more than Autopilot-style, with an interval of −
 claim must be tested directly against Autopilot-style, and the paper must say whether it passes.
 
 This amendment follows inspection of cell-a CPU outcomes, including the original −4.9% saving estimate,
-approximately 2–6% savings from exploratory shared-flat rules, and incomplete per-instance results. Cells a–c
+approximately 2–6% savings from exploratory shared-flat rules, and incomplete per-instance results. Later the same day
+(complete cohort): hindsight choices saved 11.5% (shared) and 13.8% (with per-instance options) under the point harm
+budgets; a per-instance shrinkage rule saved at most 2.1% even in hindsight within its family; and a shared rule using
+only issue-time information, selected by family-grouped cross-validation within t=2, saved −0.07% at t=3 (95%
+interval −1.29% to +0.84%) and missed the volume bound. An earlier 3.6% class-rule estimate used outcome-week size
+and replica count and is withdrawn as contaminated. Cells a–c
 are development data. Record what was fixed before b–c transfer and any subsequent revisions. Timestamp and
 hash the final methods, comparator settings, test order and evaluator before opening d–h outcomes. The
 decision rule is therefore prospectively frozen for d–h, not for a.
@@ -28,17 +33,20 @@ decision rule is therefore prospectively frozen for d–h, not for a.
   of fine-grained samples, uses a mean for batch and p90 or p95 for serving, varies headroom with limit size,
   and also has an ML recommender; applying one serving rule across the cohort is a fair weekly replay
   reference, and the paper must describe it in those terms and list these deviations.
-- **Autopilot-style (per-instance).** Required only if the frozen E can issue per-instance levels. Apply the
+- **Autopilot-style (per-instance).** Not used: the frozen CPU E issues one shared level per job (decided
+  2026-12-05 after the cell-a trial above). The definition is kept for reference only. Originally: required only if the frozen E can issue per-instance levels. Apply the
   same estimator and 1.15 margin per instance. Freeze the minimum usable history and shared fallback, and use
   identical cutoffs, exposure, rounding and resize-epoch accounting. Report pods changed per epoch. Show shared
   and per-instance versions of both methods, with the same information and actuation options for E and its
   freshness controls. (On partial cell-a data the raw per-instance estimator needed 7–12% MORE reservation
   than shared at matched hits, so a win against it can reflect shrinkage, fallback or selection; the paper
   must separate these.)
-- **Memory Autopilot-style.** The largest observed five-minute peak in the seven-day lookback × 1.15, an
+- **Memory Autopilot-style** (memory deferred; see the sequence). The largest observed five-minute peak in the seven-day lookback × 1.15, an
   adaptation of the minimal-OOM-tolerance peak rule (`policies.memory_targets`).
 - **Borg request.** The initial request carried forward for the issued week ("initial request carried
-  forward", not "the Borg request path"). This is the headline descriptive baseline, not a test.
+  forward", not "the Borg request path"). This is the headline descriptive baseline, not a test. Shared Autopilot-style is also reported against the same
+  baseline, so readers see what either weekly update buys; E's change-gate result against it is reported as measured.
+  No non-inferiority test is added.
 - P, pooled-refresh and matched-other keep their definitions and become secondary (see sequence).
 
 ## Success criteria (replace §2 "Success, E versus P" for the primary test)
@@ -51,7 +59,8 @@ reduction is one minus that average. E passes against a comparator only if all o
    against this comparator: 100 reserved unit-hours per 1,000 at the equal-cell reference scale. It is an
    author-chosen target. A pass supports positive saving with an estimate of at least 10%; evidence that the
    true saving exceeds 10% would need the lower endpoint above 10%, which we do not claim. The interval's
-   lower endpoint is reported alongside the point estimate.
+   lower and upper endpoints are reported alongside the point estimate; an upper endpoint below 10% rules the
+   target out for this rule under the study's conditional inference, and a wide interval leaves it unresolved.
 2. **Interval:** the two-sided 95% bootstrap interval for the reduction has its lower end above zero.
 3. **Harm bounds (one-sided 95% upper bounds, as now):** excess shortfall frequency ≤ 1 percentage point;
    V_E − 1.10 V_comparator ≤ 0 (aggregate shortfall volume); excess changes ≤ 1 per collection-week, counted
@@ -70,10 +79,11 @@ volume, and report the chance of reaching the memory test separately.
 
 ## Testing sequence (replaces §8 items 1–2 and the earlier CPU and memory sequence)
 
-Before examining d–h outcomes, freeze one E per resource and record whether CPU E can issue instance-specific
-levels. Test CPU E against shared Autopilot-style, then against per-instance Autopilot-style if that
-capability is enabled, then against pooled-refresh, then matched-other. Finally test memory E against the
-shared memory adaptation. The Autopilot-style contrasts require a ≥10% point reduction, a positive lower
+Before examining d–h outcomes, freeze one shared CPU E. Test CPU E against shared Autopilot-style, then against
+pooled-refresh, then matched-other. **Scope change (2026-12-05, before freeze):** memory is deferred from the
+confirmatory sequence; the memory audit does not fit the 300 GB storage budget beside the CPU snapshot, and the
+reframed paper concerns CPU. If memory is resumed before the freeze, its test follows matched-other against the
+shared memory adaptation; otherwise the paper reports no memory claim. The per-instance contrast is not applicable. The Autopilot-style contrasts require a ≥10% point reduction, a positive lower
 endpoint of the two-sided 95% reduction interval, and all three resource-specific harm bounds. The two
 freshness contrasts require the positive lower endpoint and all three harm bounds. Claim personalization only
 if both pass. At the first failed, inconclusive, or unevaluable required contrast, mark every later test

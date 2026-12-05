@@ -7,7 +7,8 @@ authoritative decision record for the amended test sequence:
     CPU E vs per-instance Autopilot      same; only if the frozen CPU E issues per-instance levels
     CPU E vs pooled-refresh              interval lower end > 0, three harm bounds
     CPU E vs matched-other               same
-    memory E vs memory Autopilot-style   >=10% point, interval lower end > 0, three harm bounds
+    memory E vs memory Autopilot-style   >=10% point, interval lower end > 0, three harm bounds; only if memory
+                                         is resumed (deferred 2026-12-05; without --memory it is not_applicable)
 
 At the first contrast that is not passed, every later contrast is not_reached. Inference is
 stats.compare unchanged (equal-cell average, paired bootstrap); only the gate differs, because
@@ -92,7 +93,7 @@ def evaluate(ledgers, per_instance, draws, cells=None):
     contrasts, reached = [], True
     for resource, comparator, minimum, needs_capability in SEQUENCE:
         name = f"{resource}/E-{comparator}"
-        if needs_capability and not per_instance:
+        if (needs_capability and not per_instance) or (resource == "memory" and not ledgers.get("memory")):
             contrasts.append(dict(contrast=name, status="not_applicable"))
             continue
         if not reached:
