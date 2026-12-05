@@ -1,9 +1,9 @@
 # Pre-freeze amendment: Autopilot-style becomes the primary comparator (draft, 2026-12-05)
 
-Status: **draft**, for Codex review and the user's freeze review. Nothing here is frozen. It amends §2 (success
-criteria) and §8 (testing sequence) of [paper-algorithm-plan.md](paper-algorithm-plan.md). Every other rule
-there (eligibility, coverage, weekly cutoff, maturation, exposure accounting, harm definitions, bootstrap
-design) is unchanged.
+Status: **draft**, for Codex review and the user's freeze review. Nothing here is frozen. This draft changes the CPU rule (§6),
+primary comparator and success criteria (§2), and testing sequence and resource scope (§8) of
+[paper-algorithm-plan.md](paper-algorithm-plan.md). Eligibility, exposure accounting, harm definitions and primary
+inference remain as specified.
 
 ## Why
 
@@ -12,13 +12,13 @@ enough claim. P is our own construction, and a reviewer will ask how E compares 
 On that pilot E reserved 4.9% more than Autopilot-style, with an interval of −16.6% to +4.0%. So the headline
 claim must be tested directly against Autopilot-style, and the paper must say whether it passes.
 
-This amendment follows inspection of cell-a CPU outcomes, including the original −4.9% saving estimate,
-approximately 2–6% savings from exploratory shared-flat rules, and incomplete per-instance results. Later the same day
-(complete cohort): hindsight choices saved 11.5% (shared) and 13.8% (with per-instance options) under the point harm
-budgets; a per-instance shrinkage rule saved at most 2.1% even in hindsight within its family; and a shared rule using
-only issue-time information, selected by family-grouped cross-validation within t=2, saved −0.07% at t=3 (95%
-interval −1.29% to +0.84%) and missed the volume bound. An earlier 3.6% class-rule estimate used outcome-week size
-and replica count and is withdrawn as contaminated. Cells a–c
+We inspected cell-a CPU outcomes repeatedly, including day 28. Early shared and per-instance analyses used partial
+cohorts. On the complete day-28 cohort, hindsight choices achieved 11.5% saving with shared levels and 13.8% with
+per-instance options under point harm budgets. The shrinkage family achieved 2.1% in hindsight. The shared candidate
+used issue-time features and caps selected in family-grouped t=2 folds. Its exploratory t=3 saving was −0.07% (95%
+interval −1.29% to +0.84%), and its volume upper bound exceeded the margin. We withdraw the 3.6% class-rule estimate
+and its partial-cohort predecessor because both used outcome-week size and replica count. The development log records
+no b–c transfer results or d–h policy outcomes at this amendment. Cells a–c
 are development data. Record what was fixed before b–c transfer and any subsequent revisions. Timestamp and
 hash the final methods, comparator settings, test order and evaluator before opening d–h outcomes. The
 decision rule is therefore prospectively frozen for d–h, not for a.
@@ -33,14 +33,8 @@ decision rule is therefore prospectively frozen for d–h, not for a.
   of fine-grained samples, uses a mean for batch and p90 or p95 for serving, varies headroom with limit size,
   and also has an ML recommender; applying one serving rule across the cohort is a fair weekly replay
   reference, and the paper must describe it in those terms and list these deviations.
-- **Autopilot-style (per-instance).** Not used: the frozen CPU E issues one shared level per job (decided
-  2026-12-05 after the cell-a trial above). The definition is kept for reference only. Originally: required only if the frozen E can issue per-instance levels. Apply the
-  same estimator and 1.15 margin per instance. Freeze the minimum usable history and shared fallback, and use
-  identical cutoffs, exposure, rounding and resize-epoch accounting. Report pods changed per epoch. Show shared
-  and per-instance versions of both methods, with the same information and actuation options for E and its
-  freshness controls. (On partial cell-a data the raw per-instance estimator needed 7–12% MORE reservation
-  than shared at matched hits, so a win against it can reflect shrinkage, fallback or selection; the paper
-  must separate these.)
+- **Autopilot-style (per-instance).** Not a comparator. The proposed CPU rule issues one shared weekly level per job.
+  The per-instance comparison is confined to cell-a exploratory analyses.
 - **Memory Autopilot-style** (memory deferred; see the sequence). The largest observed five-minute peak in the seven-day lookback × 1.15, an
   adaptation of the minimal-OOM-tolerance peak rule (`policies.memory_targets`).
 - **Borg request.** The initial request carried forward for the issued week ("initial request carried
@@ -73,22 +67,21 @@ each cell's reservation reduction, all three harm estimates and bounds, exposure
 range. Identify any cell whose estimated harm exceeds a margin.
 
 Power (planning only): with a five-point standard error, a true 10% saving passes the two capacity criteria
-about half the time and a true 14.2% about 80% of the time. Before freeze, estimate the JOINT pass
-probability (capacity and harms) from paired development data that preserve their dependence, especially for
-volume, and report the chance of reaching the memory test separately.
+about half the time and a true 14.2% about 80% of the time. Before freeze, use paired development data
+to estimate the probability that the shared CPU primary passes its capacity criteria and all three harm bounds
+jointly.
 
 ## Testing sequence (replaces §8 items 1–2 and the earlier CPU and memory sequence)
 
 Before examining d–h outcomes, freeze one shared CPU E. Test CPU E against shared Autopilot-style, then against
 pooled-refresh, then matched-other. **Scope change (2026-12-05, before freeze):** memory is deferred from the
 confirmatory sequence; the memory audit does not fit the 300 GB storage budget beside the CPU snapshot, and the
-reframed paper concerns CPU. If memory is resumed before the freeze, its test follows matched-other against the
-shared memory adaptation; otherwise the paper reports no memory claim. The per-instance contrast is not applicable. The Autopilot-style contrasts require a ≥10% point reduction, a positive lower
-endpoint of the two-sided 95% reduction interval, and all three resource-specific harm bounds. The two
-freshness contrasts require the positive lower endpoint and all three harm bounds. Claim personalization only
-if both pass. At the first failed, inconclusive, or unevaluable required contrast, mark every later test
-`not_reached`. This order supersedes the previous CPU and memory sequence. E versus P, memory
-personalization, the mechanism comparisons, variant sweeps and the cost–harm frontier are descriptive.
+reframed paper concerns CPU. The shared CPU primary requires a ≥10% point saving, a positive lower 95% interval endpoint and all three CPU
+harm bounds. Pooled-refresh and matched-other each require the positive lower endpoint and all three harm bounds.
+Claim personalization only if both pass. After the first required contrast that does not pass, mark later required
+contrasts `not_reached`. Record per-instance CPU and deferred memory as `not_applicable`. Resuming memory requires a
+dated amendment before freeze. E versus P, mechanism comparisons, variant sweeps and the CPU frontier are
+descriptive.
 
 Within each contrast, requiring every component to pass is an intersection–union test, so no split of alpha
 is needed; across contrasts, the frozen order controls the family-wise error rate. Both arguments assume valid
@@ -101,15 +94,16 @@ dominant jobs, related families and reused donors, and the paper says so.
   week t=2; a/t=3 results stay labelled exploratory.
 - Every variant tried is logged in `.state/TODO.md` and the tuning log, including failures.
 - Features, candidate library, operating point, fallback and change accounting are frozen before b–c outcomes
-  are opened. b and c are then a transfer check. If b–c change the rule, they become development data too, and
-  the paper says so.
+  are opened. Lock the candidate before b–c transfer and record any revisions prompted by those development cells;
+  if b–c change the rule, the paper says so. Freeze and hash the final rule and evaluator after user review and
+  before opening d–h outcomes.
 - Sealed cells d–h are opened once, after the user's freeze review.
 
 ## Reported regardless of the outcome
 
 - The disposition of the 10% target: passed, failed, or inconclusive, with the measured effect and interval.
-- The measured cost–harm frontier on d–h for a small set of deployable operating points frozen beforehand,
-  with the shared and per-instance Autopilot-style curves (margin sweep) as references.
+- Report the d–h CPU reservation–shortfall frontier for shared operating points fixed before freeze, with a shared
+  Autopilot-style margin sweep as the descriptive reference.
 - Contributions of the 20 largest jobs to saving and to shortfall volume, the family-cluster bootstrap, and a
   leave-largest-job sensitivity analysis.
 
@@ -118,7 +112,6 @@ dominant jobs, related families and reused donors, and the paper says so.
 `protocol.py` is protected, so the amended decision rule is computed by a separate evaluator over the run's
 ledger. The amended evaluator produces the authoritative decision record; the protected runner still writes
 the old sequence, which becomes descriptive. It reuses `stats.compare` with the comparator replaced and applies the 10% point criterion itself
-(`compare` applies a minimum reduction only for P). Before the freeze, the evaluator is checked against
-`stats.compare` on the cell a pilot ledger. The Autopilot-style contrast rebuilt from the ledger already
-matches `summary.json` exactly (2026-12-05). That check covers only the shared CPU contrast; the evaluator must
-also be tested on the per-instance branch, memory limits and stopping behaviour before the freeze.
+(`compare` applies a minimum reduction only for P). On the original cell-a CPU pilot ledger, the shared Autopilot-style, pooled-refresh and
+matched-other comparisons reproduced `summary.json`. Synthetic tests cover stopping, per-instance capability and memory
+handling. Before freeze, verify the new shared rule through the CPU-only scoring and freeze path.

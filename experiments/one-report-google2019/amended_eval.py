@@ -10,7 +10,8 @@ authoritative decision record for the amended test sequence:
     memory E vs memory Autopilot-style   >=10% point, interval lower end > 0, three harm bounds; only if memory
                                          is resumed (deferred 2026-12-05; without --memory it is not_applicable)
 
-At the first contrast that is not passed, every later contrast is not_reached. Inference is
+After the first applicable contrast that does not pass, every later applicable contrast is
+not_reached. Disabled contrasts are not_applicable regardless of earlier results. Inference is
 stats.compare unchanged (equal-cell average, paired bootstrap); only the gate differs, because
 stats.gate_decision applies a minimum reduction only against P.
 

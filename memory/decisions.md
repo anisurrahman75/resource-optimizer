@@ -25,3 +25,7 @@ Publish one paper. The method, data splits, metrics and decision thresholds are 
 ## Weekly outcome accounting (2026-11-26)
 
 Use matured outcomes for the primary replay. A valid 300-second measurement crossing a weekly cutoff contributes its duration on each side to that week's issued schedule. Report close-time-only scores and the excluded duration alongside the primary. All decision inputs and feedback remain frozen at cutoff. See [closed-report scoring](../research/design/paper-algorithm-plan.md#5-closed-report-scoring).
+
+## Cell-a conclusion and reframe (2026-12-05, draft until the freeze review)
+
+On the complete cell-a CPU cohort, no rule using issue-time information beat the weekly Autopilot-style adaptation by more than about 0–2% inside the harm bounds. The shared freeze candidate saved −0.07% at day 28, against hindsight headroom of 11.5% (shared) and 13.8% (per-instance). The paper moves to the Middleware 2027 Experimentation and Deployment track, with the working title *How Much CPU Can One Weekly Report Save? A Trace Replay of Rightsizing in Borg*. The 10% primary test against Autopilot-style is kept and reported whatever the result. The Borg-request comparison is descriptive. Memory is deferred from the confirmatory sequence. Details: [amendment](../research/design/amendment-autopilot-primary.md).
