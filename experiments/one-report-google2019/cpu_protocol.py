@@ -24,6 +24,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -296,6 +297,8 @@ def confirm(retry=None):
         raise ValueError("use protocol.py confirm for a two-resource freeze")
     if CONFIRMATION.exists():
         raise FileExistsError(CONFIRMATION)
+    if STAGED.exists():
+        raise ValueError("a staged confirmation exists; the single pass is excluded")
     with exclusive() as lock:
         if CONFIRMATION.exists():
             raise FileExistsError(CONFIRMATION)
@@ -342,6 +345,386 @@ def confirm(retry=None):
         work.rmdir()
     return CONFIRMATION
 
+# ---------------------------------------------------------------------------------------------------------------
+# Staged confirmation: one cell's data at a time (a cell needs most of the 300 GB budget while it is audited and
+# replayed). Fit b, fit c, reduce the fit, open the campaign once, evaluate d..h one cell at a time, finalize.
+# Every stage runs under the claim lock with a single-use token; the evaluation of a cell rehashes its snapshot
+# after use and seals its part before the snapshot may be evicted. The decisions equal the single pass
+# (test_staged.py; test_protocol.py cpu_scope), except summary.json's input_sha256, which in staged mode is the
+# SHA-256 of the ordered per-cell row digests.
+
+STAGED = RESULTS/"staged"
+STAGE_LOG = STAGED/"stages.log"
+FIT = STAGED/"fit.json"
+CAMPAIGN = STAGED/"campaign.json"
+FIT_CELLS, EVAL_CELLS = "bc", "defgh"
+CHAIN_KEYS = {"resource", "grid", "design_sha256", "register", "cohort", "plan_sha256", "assignment",
+              "extraction_sql", "analysis_sha256", "evidence_sha256", "input_manifest_sha256",
+              "confirmation_format", "revision"}
+
+
+def light_chain(chain):
+    """protocol.freeze_chain without its cell-a snapshot rehash and d-h planning inventory checks (both ran in
+    full when the freeze was made): everything else is recomputed and must equal the frozen chain."""
+    if set(chain) != CHAIN_KEYS:
+        raise ValueError("unexpected freeze chain fields; update the staged verifier")
+    if protocol.bundle_path("a"):
+        raise ValueError("staged confirmation runs on live audits, not bundles")
+    plan = protocol.PLAN.read_text()
+    pilot_dir = RESULTS/"cpu"/"pilot-a"
+    binding = read(pilot_dir/"pilot-input.json")
+    if binding["sources"] != protocol.pilot_sources() or binding["outputs"] != protocol.pilot_outputs(pilot_dir):
+        raise ValueError("pilot inputs or outputs changed; repeat pilot")
+    if protocol.dispersion(pilot_dir/"ledger.ndjson") != read(pilot_dir/"dispersion.json"):
+        raise ValueError("pilot dispersion differs from ledger")
+    scripts = [q for q in EXPERIMENT.glob("*.py") if not q.name.startswith("test_")]
+    scripts.extend((EXPERIMENT/"sql").rglob("*.py"))
+    audit = protocol.audit_dir("a", "cpu")
+    evidence = {}
+    for key in chain["evidence_sha256"]:
+        evidence[key] = digest(protocol.planning_funnels()/key.split("/", 1)[1] if key.startswith("funnel-local/")
+                               else RESULTS/key)
+    current = dict(resource="cpu", grid=[list(g) for g in PROFILES["cpu"].grid],
+                   design_sha256=digest(protocol.PLAN.with_name("memory-extension.md")),
+                   register=plan.split("## 2. Protocol register\n", 1)[1].split("\n## 3.", 1)[0].strip(),
+                   cohort=plan.split("## 3. Google extraction and audit gate\n", 1)[1].split("\n## 4.", 1)[0].strip(),
+                   plan_sha256=digest(protocol.PLAN), assignment=ASSIGNMENT,
+                   extraction_sql={str(q.relative_to(EXPERIMENT)): q.read_text() for q in (EXPERIMENT/"sql").rglob("*.sql")},
+                   analysis_sha256=protocol.hashes(EXPERIMENT, scripts), evidence_sha256=evidence,
+                   input_manifest_sha256=digest(audit/"input-manifest.tsv"), confirmation_format="audited-local",
+                   revision=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=EXPERIMENT, text=True).strip())
+    for key in CHAIN_KEYS:
+        if json.loads(json.dumps(current[key])) != chain[key]:
+            raise ValueError(f"protocol freeze mismatch: chain {key}")
+
+
+def verify_staged():
+    """The CPU-scope freeze, verified without cell a's snapshot. Returns its digest."""
+    if not FREEZE.is_file():
+        raise ValueError("confirmation requires a protocol freeze")
+    envelope = read(FREEZE)
+    record = envelope["record"]
+    if checksum(record) != envelope["sha256"]:
+        raise ValueError("protocol freeze record hash differs")
+    if record.get("schema") != SCHEMA or record.get("scope") != "cpu" or PROFILE.name != "cpu":
+        raise ValueError("staged confirmation needs a CPU-scope freeze and ONE_REPORT_RESOURCE=cpu")
+    if record["approved_amendment_sha256"] != digest(AMENDMENT):
+        raise ValueError("approved amendment differs")
+    manifest = record["downloader_manifest"]
+    if source_manifest_prefix(manifest["bytes"]) != manifest:
+        raise ValueError("frozen downloader manifest prefix changed")
+    light_chain(record["chains"]["cpu"])
+    dev = ROOT/record["development_record"]["path"]
+    import run
+    files = {relative(q): digest(q) for q in (AMENDMENT, run.FROZEN, EXPERIMENT/"amended_eval.py")}
+    current = dict(schema=SCHEMA, scope="cpu", assignment=ASSIGNMENT, files=files, rule=rule(),
+                   development_record=dict(path=relative(dev), sha256=digest(dev)))
+    for key, value in current.items():
+        if record.get(key) != value:
+            raise ValueError(f"protocol freeze mismatch: {key}")
+    return envelope["sha256"]
+
+
+def stage_log():
+    return [json.loads(x) for x in STAGE_LOG.read_text().splitlines()] if STAGE_LOG.exists() else []
+
+
+def write_log(path, entries):
+    """Replace an append-only log atomically and durably."""
+    with TemporaryDirectory(dir=path.parent) as tmp:
+        staged_file = Path(tmp)/"log"
+        with staged_file.open("w") as f:
+            f.write("".join(json.dumps(e) + "\n" for e in entries))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(staged_file, path)
+    fsync_dir(path.parent)
+
+
+def publish_json(path, value):
+    """Write a JSON record once, atomically and durably."""
+    with TemporaryDirectory(dir=path.parent) as tmp:
+        staged_file = Path(tmp)/"record"
+        writejson(staged_file, value)
+        with staged_file.open("rb+") as f:
+            os.fsync(f.fileno())
+        os.link(staged_file, path)  # FileExistsError: never replaced
+    fsync_dir(path.parent)
+
+
+def receipt(cell):
+    return digest(protocol.audit_dir(cell, "cpu")/"passed.json")
+
+
+def part_dir(cell):
+    return STAGED/cell/"part"
+
+
+def sealed_part(cell):
+    """A completed part: its completion record and every file hash must still hold."""
+    part = part_dir(cell)
+    record = read(part/"complete.json")
+    files = [q for q in part.rglob("*") if q.is_file() and q.name != "complete.json"]
+    if record["cell"] != cell or record["files"] != protocol.hashes(part, files):
+        raise ValueError(f"staged part for {cell} differs from its completion record")
+    return record
+
+
+def check_stage(stage, cell, fit_path):
+    """Called by run.py --stage: only the live, locked stage entry may score this cell, once."""
+    freeze_digest = verify_staged()
+    token, entries = os.environ.get(TOKEN), stage_log()
+    if (not token or not entries or entries[-1].get("token_sha256") != token_digest(token)
+            or (entries[-1]["stage"], entries[-1]["cell"]) != (stage, cell) or part_dir(cell).exists()):
+        raise ValueError("staged stages score only through cpu_protocol.py stage")
+    refused = "staged stages score only while holding the inherited claim lock"
+    try:
+        fd = int(os.environ[LOCK_FD])
+        held = os.fstat(fd)
+    except (KeyError, ValueError, OSError):
+        raise ValueError(refused) from None
+    if (held.st_dev, held.st_ino) != (os.stat(LOCK).st_dev, os.stat(LOCK).st_ino):
+        raise ValueError(refused)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise ValueError(refused) from None
+    os.register_at_fork(after_in_child=lambda: os.close(fd))
+    entry = entries[-1]
+    if entry["receipt"] != receipt(cell):
+        raise ValueError(f"{cell} audit receipt changed after the stage claim")
+    if stage == "evaluate-cell":
+        campaign = read(CAMPAIGN)
+        if Path(fit_path).resolve() != FIT.resolve() or digest(FIT) != campaign["fit_sha256"]:
+            raise ValueError("evaluation must use the campaign's fit")
+    try:
+        with (STAGED/cell/f"attempt-{entry['attempt']}"/"scorer").open("x") as f:
+            f.write(f"{os.getpid()}\n")
+    except FileExistsError:
+        raise ValueError("this stage token was already used") from None
+    except FileNotFoundError:
+        raise ValueError("the claimed stage attempt directory is missing") from None
+    return freeze_digest, "cpu-staged"
+
+
+def mark_stage_opened(stage, cell):
+    """run.py calls this after its loaded counts match the audit, before scoring."""
+    entry = stage_log()[-1]
+    if (entry["stage"], entry["cell"]) != (stage, cell) or entry["receipt"] != receipt(cell):
+        raise ValueError(f"{cell} audit receipt changed during the stage; nothing was scored")
+    work = STAGED/cell/f"attempt-{entry['attempt']}"
+    with (work/"opened").open("x") as f:
+        f.write(datetime.now(timezone.utc).isoformat() + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    fsync_dir(work)
+
+
+def stage(kind, cell, retry=None):
+    """Run one stage: kind "fit" (b, c) or "evaluate" (d..h, after open-campaign)."""
+    run_stage = dict(fit="fit-cell", evaluate="evaluate-cell")[kind]
+    if cell not in (FIT_CELLS if kind == "fit" else EVAL_CELLS):
+        raise ValueError(f"{kind} does not take cell {cell}")
+    if CLAIM.exists() or CONFIRMATION.exists():
+        raise ValueError("a single-pass confirmation exists; staged confirmation is excluded")
+    freeze_digest = verify_staged()
+    if kind == "fit" and FIT.exists():
+        raise ValueError("the fit is already reduced")
+    if kind == "evaluate" and not CAMPAIGN.exists():
+        raise ValueError("open the campaign before evaluating d-h")
+    if part_dir(cell).exists():
+        raise FileExistsError(part_dir(cell))
+    STAGED.mkdir(exist_ok=True)
+    (STAGED/cell).mkdir(exist_ok=True)
+    with exclusive() as lock:
+        if part_dir(cell).exists():
+            raise FileExistsError(part_dir(cell))
+        for left in sorted((STAGED/cell).glob("attempt-*")):
+            preserve_stage(left, cell, "abandoned: the stage process ended abruptly")
+        entries = stage_log()
+        mine = [e for e in entries if e["cell"] == cell]
+        if mine and (retry is None or not retry.strip()):
+            raise ValueError(f"{cell} was attempted before; --retry needs a reason")
+        if not mine and retry is not None:
+            raise ValueError(f"--retry needs an earlier attempt of {cell}")
+        protocol.audited(cell)  # validate the receipt against its snapshot before binding it
+        current = receipt(cell)
+        opened = [e for e in mine if (STAGED/cell/f"failed-{e['attempt']}"/"opened").exists()]
+        if opened and current != opened[0]["receipt"]:
+            raise ValueError(f"{cell} audit receipt changed after its outcomes were opened")
+        token = secrets.token_hex(32)
+        attempt = len(mine) + 1
+        entry = dict(utc=datetime.now(timezone.utc).isoformat(), stage=run_stage, cell=cell, attempt=attempt,
+                     retry=retry, freeze_sha256=freeze_digest, receipt=current,
+                     fit_sha256=digest(FIT) if kind == "evaluate" else None, token_sha256=token_digest(token))
+        write_log(STAGE_LOG, entries + [entry])
+        work = STAGED/cell/f"attempt-{attempt}"
+        work.mkdir(mode=0o700)
+        out = work/"part"
+        env = {k: v for k, v in os.environ.items() if k not in ("ONE_REPORT_CHECKPOINT", TOKEN, LOCK_FD)}
+        env.update(ONE_REPORT_RESOURCE="cpu", **{TOKEN: token, LOCK_FD: str(lock.fileno())})
+        try:
+            subprocess.run([sys.executable, "-B", EXPERIMENT/"run.py", "--phase", "confirm", "--stage", run_stage,
+                            "--local-extraction", str(snapshot_dir(cell, "cpu")), "--out", out,
+                            *(["--fit", str(FIT)] if kind == "evaluate" else [])],
+                           check=True, env=env, pass_fds=(lock.fileno(),))
+            part = read(out/"part.json")
+            if (part["cell"], part["stage"], part["freeze_sha256"]) != (cell, run_stage, freeze_digest):
+                raise ValueError("stage output belongs to a different stage or freeze")
+            protocol.audited(cell)  # rehash the snapshot after use: the replayed files were the audited ones
+            if receipt(cell) != current or verify_staged() != freeze_digest:
+                raise ValueError("receipt or freeze changed during the stage")
+            files = [q for q in out.rglob("*") if q.is_file()]
+            writejson(out/"complete.json", dict(cell=cell, stage=run_stage, attempt=attempt, receipt=current,
+                      freeze_sha256=freeze_digest, files=protocol.hashes(out, files)))
+            with (out/"complete.json").open("rb+") as f:
+                os.fsync(f.fileno())
+        except BaseException as error:
+            preserve_stage(work, cell, repr(error))
+            raise
+        out.rename(part_dir(cell))
+        for marker in ("scorer", "opened"):
+            (work/marker).unlink()
+        work.rmdir()
+        fsync_dir(STAGED/cell)
+    return part_dir(cell)
+
+
+def preserve_stage(work, cell, error):
+    attempt = int(work.name.rsplit("-", 1)[1])
+    if not (work/"attempt.json").exists():
+        writejson(work/"attempt.json", dict(cell=cell, attempt=attempt, error=error,
+                  files=protocol.hashes(work, [q for q in work.rglob("*") if q.is_file()])))
+    work.rename(STAGED/cell/f"failed-{attempt}")
+
+
+def reduce_staged_fit():
+    import run
+    verify_staged()
+    parts = []
+    for cell in FIT_CELLS:
+        sealed_part(cell)
+        parts.append(read(part_dir(cell)/"fit-contribution.json"))
+    publish_json(FIT, run.reduce_fit(parts, PROFILES["cpu"]))
+    return FIT
+
+
+def open_campaign():
+    """The single opening of d-h: binds the freeze, the fit and the b-c parts before any d-h outcome is scored.
+    The d-h source identity (candidates, bindings, extraction recipe, manifest prefix) is already fixed by the
+    freeze chain; each evaluation stage checks its receipt against it through protocol.audited."""
+    freeze_digest = verify_staged()
+    if CLAIM.exists() or CONFIRMATION.exists():
+        raise ValueError("a single-pass confirmation exists; staged confirmation is excluded")
+    record = dict(utc=datetime.now(timezone.utc).isoformat(), freeze_sha256=freeze_digest, fit_sha256=digest(FIT),
+                  development_parts={c: digest(part_dir(c)/"complete.json") for c in FIT_CELLS},
+                  development_receipts={c: sealed_part(c)["receipt"] for c in FIT_CELLS},
+                  evaluation_cells=list(EVAL_CELLS),
+                  planned_sources={c: read(FREEZE)["record"]["chains"]["cpu"]["evidence_sha256"][
+                      f"funnel-local/{c}/candidate-binding.json"] for c in EVAL_CELLS})
+    publish_json(CAMPAIGN, record)
+    return CAMPAIGN
+
+
+def concatenate(paths, target):
+    with target.open("wb") as out:
+        for path in paths:
+            with path.open("rb") as f:
+                shutil.copyfileobj(f, out, 1 << 20)
+
+
+def merge_diagnostics(paths, target):
+    """Stream per-cell diagnostics ({"x": ...}) into one object in cell order, as write_diagnostics writes it."""
+    head, tail = b"{\n", b"\n}\n"
+    with target.open("wb") as out:
+        out.write(head)
+        for n, path in enumerate(paths):
+            size = path.stat().st_size
+            with path.open("rb") as f:
+                if f.read(len(head)) != head:
+                    raise ValueError(f"unexpected diagnostics layout in {path}")
+                f.seek(size - len(tail))
+                if f.read() != tail:
+                    raise ValueError(f"unexpected diagnostics layout in {path}")
+                f.seek(len(head))
+                if n:
+                    out.write(b",\n")
+                remaining = size - len(head) - len(tail)
+                while remaining:
+                    block = f.read(min(remaining, 1 << 20))
+                    out.write(block)
+                    remaining -= len(block)
+        out.write(tail)
+
+
+class RecordsUnpickler(__import__("pickle").Unpickler):
+    """run.py pickles its records while running as __main__; its classes live in the run module."""
+    def find_class(self, module, name):
+        return super().find_class("run" if module == "__main__" else module, name)
+
+
+def finalize():
+    """Assemble the sealed d-h parts, report once, evaluate once, publish results/confirmation."""
+    freeze_digest = verify_staged()
+    campaign = read(CAMPAIGN)
+    if campaign["freeze_sha256"] != freeze_digest or campaign["fit_sha256"] != digest(FIT):
+        raise ValueError("campaign differs from the freeze or the fit")
+    if CONFIRMATION.exists():
+        raise FileExistsError(CONFIRMATION)
+    parts = {c: sealed_part(c) for c in FIT_CELLS + EVAL_CELLS}
+    meta = {c: read(part_dir(c)/"part.json") for c in parts}
+    if any(meta[c]["fit_sha256"] != campaign["fit_sha256"] for c in EVAL_CELLS):
+        raise ValueError("an evaluation part used a different fit")
+    fit = read(FIT)
+    profile = PROFILES["cpu"]
+    with exclusive(), TemporaryDirectory(dir=RESULTS, prefix=".staged-final-") as tmp:
+        out = Path(tmp)/"confirmation"
+        target = out/"cpu"
+        target.mkdir(parents=True)
+        for name in ("ledger.ndjson", "issues.ndjson", "closes.ndjson"):
+            source = [part_dir(c)/(meta[c]["journals"][name.split(".")[0]] if name != "ledger.ndjson" else name)
+                      for c in EVAL_CELLS]
+            concatenate(source, target/name)
+        merge_diagnostics([part_dir(c)/"diagnostics.json" for c in FIT_CELLS + EVAL_CELLS], target/"diagnostics.json")
+        records, coverage = [], []
+        for c in EVAL_CELLS:
+            with (part_dir(c)/"records.pickle").open("rb") as f:
+                saved = RecordsUnpickler(f).load()
+            if saved["cell"] != c:
+                raise ValueError(f"records part for {c} holds {saved['cell']}")
+            records += saved["records"]
+            coverage += saved["coverage"]
+        development = dict(fit["counts"])
+        writejson(target/"development.json", dict(resource=profile.name, unit=profile.unit, cells=development))
+        fingerprint = sha256(json.dumps([[c, meta[c]["input_sha256"]] for c in FIT_CELLS + EVAL_CELLS]).encode()).hexdigest()
+        with TemporaryDirectory(dir=RESULTS) as scratch:
+            stats.report(Path(scratch), profile.grid[fit["pooled"]], records, coverage, DRAWS, False, fingerprint,
+                         "confirm", archived=True, development=development,
+                         input_audit={c: meta[c]["audit_by_week"] for c in FIT_CELLS + EVAL_CELLS},
+                         journals=dict(issues="issues.ndjson", closes="closes.ndjson"),
+                         variants=dict(pdt=False, full_hours=False, shorter=False))
+            for name in ("summary.json", "report.md"):
+                (Path(scratch)/name).replace(target/name)
+        writejson(target/"protocol.json", dict(freeze_sha256=freeze_digest, scope="cpu-staged"))
+        subprocess.run([sys.executable, "-B", EXPERIMENT/"amended_eval.py", "--cpu", "cpu/ledger.ndjson",
+                        "--cells", ",".join(DECISION_CELLS), "--draws", str(DRAWS), "--out", "decisions.json"],
+                       check=True, cwd=out, env=dict(os.environ, ONE_REPORT_RESOURCE="cpu"))
+        decisions = read(out/"decisions.json")
+        if decisions["cells"] != sorted(DECISION_CELLS):
+            raise ValueError("decision record covers different cells")
+        if verify_staged() != freeze_digest or any(sealed_part(c) != parts[c] for c in parts):
+            raise ValueError("freeze or parts changed during finalization")
+        files = [q for q in out.rglob("*") if q.is_file()]
+        writejson(out/"confirmation.json", dict(scope="cpu-staged", freeze_sha256=freeze_digest,
+                  campaign_sha256=digest(CAMPAIGN), fit_sha256=campaign["fit_sha256"],
+                  parts={c: digest(part_dir(c)/"complete.json") for c in parts},
+                  input_sha256_definition="sha256 of [[cell, row digest], ...] in b..h order",
+                  primary=decisions["primary"],
+                  sequence=[(c["contrast"], c["status"]) for c in decisions["contrasts"]],
+                  files=protocol.hashes(out, files)))
+        out.rename(CONFIRMATION)
+    return CONFIRMATION
+
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -352,11 +735,26 @@ def main(argv=None):
     commands.add_parser("verify")
     go = commands.add_parser("confirm")
     go.add_argument("--retry", help="reason for repeating an interrupted confirmation")
+    step = commands.add_parser("stage", help="staged confirmation: one cell")
+    step.add_argument("kind", choices=["fit", "evaluate"])
+    step.add_argument("cell")
+    step.add_argument("--retry", help="reason for repeating an earlier attempt of this cell")
+    commands.add_parser("reduce-fit")
+    commands.add_parser("open-campaign")
+    commands.add_parser("finalize")
     args = parser.parse_args(argv)
     if args.command == "freeze":
         print(freeze(args.approved_amendment_sha256, args.development_record))
     elif args.command == "verify":
         print(*verify_freeze())
+    elif args.command == "stage":
+        print(stage(args.kind, args.cell, args.retry))
+    elif args.command == "reduce-fit":
+        print(reduce_staged_fit())
+    elif args.command == "open-campaign":
+        print(open_campaign())
+    elif args.command == "finalize":
+        print(finalize())
     else:
         print(confirm(args.retry))
 

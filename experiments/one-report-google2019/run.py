@@ -747,6 +747,9 @@ def _main(argv):
     p.add_argument("--tuning-log",type=Path,help="append one JSON line per configuration")
     p.add_argument("--split", choices=["even", "odd"], help="cell-a tuning evaluation IDs (default even)")
     p.add_argument("--phase",choices=["pilot","confirm"], default="pilot")
+    p.add_argument("--stage", choices=["fit-cell", "evaluate-cell"],
+                   help="staged CPU confirmation (cpu_protocol.py): score one audited cell")
+    p.add_argument("--fit", type=Path, help="reduced b-c fit for --stage evaluate-cell")
     p.add_argument("--draws",type=int,default=10000)
     from resources import active
     active()
@@ -776,13 +779,24 @@ def _main(argv):
     if synthetic and a.phase!="pilot":
         p.error("the fixture is pilot-only")
     scoring = not (a.input_smoke or a.diagnostics_only)
+    if a.stage and (a.phase != "confirm" or not a.local_extraction or len(a.local_extraction) != 1 or not scoring
+                    or a.configs or a.manifest or a.pdt or a.shorter or a.full_hours):
+        p.error("--stage scores exactly one audited snapshot in --phase confirm with the registered settings")
+    if bool(a.fit) != (a.stage == "evaluate-cell"):
+        p.error("--fit goes with --stage evaluate-cell")
     if a.input and scoring and a.phase=="pilot":
         p.error("observed pilot scoring requires a passed audit and --local-extraction")
     freeze_sha256 = freeze_scope = None
     audited_counts = {}
     from protocol import audited
-    from cpu_protocol import check_claim, mark_opened, verify_freeze  # dispatches on the stored freeze: legacy two-resource or CPU scope
-    if a.phase=="confirm" and scoring:
+    from cpu_protocol import check_claim, check_stage, mark_opened, mark_stage_opened, verify_freeze  # dispatches on the stored freeze: legacy two-resource or CPU scope
+    if a.stage:
+        stage_cell = json.loads((a.local_extraction[0]/"snapshot.json").read_text())["cell"]
+        if stage_cell not in ("bc" if a.stage == "fit-cell" else "defgh"):
+            p.error(f"{a.stage} does not take cell {stage_cell}")
+        # The staged campaign authorizes this one stage (CPU-scope freeze, campaign claim, single-use token).
+        freeze_sha256, freeze_scope = check_stage(a.stage, stage_cell, a.fit)
+    elif a.phase=="confirm" and scoring:
         if not a.local_extraction or a.manifest:
             raise ValueError("confirmation requires audited local snapshots")
         freeze_sha256, freeze_scope = verify_freeze()
@@ -876,12 +890,22 @@ def _main(argv):
                     snapshots={c:json.loads((p/"snapshot.json").read_text())["usage_sha256"]
                                for c,p in local_cells.items()}))
             return
-        if a.phase=="confirm":
+        if a.stage:
+            # One cell: the loaded counts must equal that cell's audited counts exactly (Spool.verify needs b-h).
+            counts = audited_counts[stage_cell]
+            if set(counts) != {"collection", "instance", "usage"} or any(type(n) is not int or n < 0
+                                                                         for n in counts.values()):
+                raise ValueError("invalid audited counts")
+            expected = {(stage_cell, k): n for k, n in counts.items() if n}
+            if jobs.counts != expected:
+                raise ValueError(f"loaded counts differ from the audit: expected {expected}, loaded {jobs.counts}")
+            mark_stage_opened(a.stage, stage_cell)
+        elif a.phase=="confirm":
             jobs.verify(manifest)
             if freeze_scope == "cpu":
                 mark_opened()
         def publish_diagnostics():
-            diag=diagnostics(jobs.items_for,"a" if a.phase=="pilot" else "bcdefgh",a.phase=="pilot",
+            diag=diagnostics(jobs.items_for,stage_cell if a.stage else "a" if a.phase=="pilot" else "bcdefgh",a.phase=="pilot",
                              shorter=a.shorter,full_hours=a.full_hours,pdt=a.pdt,each=inspect_each(jobs),spill=scratch)
             for cell in local_cells:
                 if cell not in audited_counts:
@@ -904,6 +928,16 @@ def _main(argv):
             publish_diagnostics()
             jobs.db.close()
             return
+        if a.stage == "fit-cell":
+            with closing(jobs.db):
+                contribution = _replay_cohort(jobs, [PROFILE], stage_cell, "", None, None, None, None,
+                                              False, False, False, stage="fit-contribution")
+                input_audit = publish_diagnostics()
+            writejson(a.out/"fit-contribution.json", contribution)
+            writejson(a.out/"part.json", dict(stage=a.stage, cell=stage_cell, resource=PROFILE.name,
+                      input_sha256=digest.hexdigest(), counts=audited_counts[stage_cell],
+                      audit_by_week=input_audit[stage_cell], freeze_sha256=freeze_sha256))
+            return
         development={}
         label = "SYNTHETIC — not evidence" if synthetic else f"Observed {a.phase} cohort"
         with closing(jobs.db), open_journals(a.out) as (issues,closes), (scratch/"ledger.ndjson").open("w") as ledger:
@@ -924,12 +958,29 @@ def _main(argv):
             def persist_issue(issue):
                 print(json.dumps(dict(issue,label=label,resource=PROFILE.name,unit=PROFILE.unit)),file=issues,flush=True)
             try:
-                pooled, rec, cover = replay(jobs, a.phase=="pilot", archive, persist_issue,
-                                            manifest,development,a.pdt,a.shorter,a.full_hours)
+                if a.stage:
+                    fit = json.loads(a.fit.read_text())
+                    pooled, rec, cover = _replay_cohort(jobs, [PROFILE], "bc", stage_cell, None, archive, persist_issue,
+                                                        development, False, False, False, fit=fit)[0]
+                else:
+                    pooled, rec, cover = replay(jobs, a.phase=="pilot", archive, persist_issue,
+                                                manifest,development,a.pdt,a.shorter,a.full_hours)
             finally:
                 if development:
                     writejson(a.out/"development.json",dict(resource=PROFILE.name,unit=PROFILE.unit,cells=development))
             input_audit=publish_diagnostics()
+        if a.stage:
+            # The report needs the whole d-h cohort: keep this cell's records for cpu_protocol's assembly.
+            import pickle
+            with (a.out/"records.pickle").open("wb") as f:
+                pickle.dump(dict(cell=stage_cell, pooled=pooled, records=rec, coverage=cover), f,
+                            protocol=pickle.HIGHEST_PROTOCOL)
+            (scratch/"ledger.ndjson").replace(a.out/"ledger.ndjson")
+            writejson(a.out/"part.json", dict(stage=a.stage, cell=stage_cell, resource=PROFILE.name,
+                      input_sha256=digest.hexdigest(), counts=audited_counts[stage_cell],
+                      audit_by_week=input_audit[stage_cell], fit_sha256=sha256(a.fit.read_bytes()).hexdigest(),
+                      journals=journals, freeze_sha256=freeze_sha256))
+            return
         report(scratch, pooled, rec, cover, a.draws, synthetic, fingerprint, a.phase,
                input_mode="spool-cache" if use_cache else None, archived=True, development=development,input_audit=input_audit,journals=journals,
                variants=dict(pdt=a.pdt,full_hours=a.full_hours,shorter=a.shorter))

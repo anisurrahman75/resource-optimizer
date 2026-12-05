@@ -509,8 +509,56 @@ class ProtocolTest(unittest.TestCase):
         for name,value in listed.items():
             self.assertEqual(sha(out/name),value)
         self.assertFalse(list(results.glob(".confirm-attempt-*")))
-        shutil.rmtree(out)
-        freeze.unlink()
+        # Staged confirmation on the same audited inputs: byte-identical results, one cell at a time.
+        single = root/"single-confirmation"
+        out.rename(single)
         (results/"confirmation.claim").unlink()
         shutil.rmtree(results/"confirmation-failed-1")
         shutil.rmtree(results/"confirmation-failed-2")
+        self.staged(root, exp, results, env, cpu, snapshots, single)
+        shutil.rmtree(results/"confirmation")
+        shutil.rmtree(results/"staged")
+        freeze.unlink()
+
+    def staged(self, root, exp, results, env, cpu, snapshots, single):
+        out = results/"confirmation"
+        cpu("stage","evaluate","d",error="open the campaign")
+        cpu("stage","fit","d",error="does not take cell d")
+        cpu("reduce-fit",error="complete.json")
+        cpu("stage","fit","b")
+        cpu("stage","fit","b",error="FileExistsError")
+        cpu("stage","fit","c")
+        cpu("open-campaign",error="fit.json")
+        cpu("reduce-fit")
+        cpu("open-campaign")
+        cpu("open-campaign",error="FileExistsError")
+        cpu("confirm",error="staged confirmation exists")
+        result = subprocess.run([sys.executable,"-B","run.py","--phase","confirm","--stage","evaluate-cell",
+                                 "--fit",results/"staged/fit.json","--local-extraction",snapshots[2],
+                                 "--out",root/"direct"],cwd=exp,env=dict(env,ONE_REPORT_RESOURCE="cpu"),
+                                capture_output=True,text=True)
+        self.assertIn("only through cpu_protocol.py stage",result.stderr)
+        self.assertFalse((root/"direct").exists())
+        cpu("finalize",error="complete.json")
+        for cell in "defgh":
+            cpu("stage","evaluate",cell)
+        cpu("stage","evaluate","d",error="FileExistsError")
+        part = results/"staged/e/part/ledger.ndjson"
+        before = part.read_bytes()
+        part.write_bytes(before+b"\n")
+        cpu("finalize",error="differs from its completion record")
+        part.write_bytes(before)
+        cpu("finalize")
+        cpu("finalize",error="FileExistsError")
+        for name in ("decisions.json","cpu/ledger.ndjson","cpu/issues.ndjson","cpu/closes.ndjson",
+                     "cpu/diagnostics.json","cpu/development.json","cpu/report.md"):
+            self.assertEqual((out/name).read_bytes(),(single/name).read_bytes(),name)
+        staged_summary = json.loads((out/"cpu/summary.json").read_text())
+        single_summary = json.loads((single/"cpu/summary.json").read_text())
+        self.assertNotEqual(staged_summary.pop("input_sha256"),single_summary.pop("input_sha256"))
+        self.assertEqual(staged_summary,single_summary)
+        record = json.loads((out/"confirmation.json").read_text())
+        self.assertEqual((record["scope"],record["primary"]),("cpu-staged",json.loads((single/"confirmation.json").read_text())["primary"]))
+        self.assertEqual(json.loads((out/"cpu/protocol.json").read_text())["scope"],"cpu-staged")
+        for name,value in record["files"].items():
+            self.assertEqual(hashlib.sha256((out/name).read_bytes()).hexdigest(),value)
