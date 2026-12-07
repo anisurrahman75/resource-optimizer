@@ -269,7 +269,9 @@ def inspect_each(jobs):
 
 
 def encode_vectors(vectors, profile):
-    """Exact, JSON-safe form of grid vectors: [numerator, denominator, cost] in grid order."""
+    """Exact, JSON-safe form of grid vectors: [numerator, denominator, cost] in grid order. Numerator and
+    denominator are hexadecimal strings: exact pooled sums can pass Python's 4,300-digit decimal limit for
+    integers, which json.dumps hits; base-16 conversion has no such limit."""
     out = []
     for v in vectors:
         row = []
@@ -277,13 +279,14 @@ def encode_vectors(vectors, profile):
             f, cost = v[p]
             if type(f) is not Fraction or type(cost) is not float:
                 raise TypeError(f"unexpected vector types {type(f).__name__}, {type(cost).__name__}")
-            row.append([f.numerator, f.denominator, cost])
+            row.append([hex(f.numerator), hex(f.denominator), cost])
         out.append(row)
     return out
 
 
 def decode_vectors(rows, profile):
-    return [{p: (Fraction(n, d), float(c)) for p, (n, d, c) in zip(profile.grid, row, strict=True)} for row in rows]
+    return [{p: (Fraction(int(n, 16), int(d, 16)), float(c)) for p, (n, d, c) in zip(profile.grid, row, strict=True)}
+            for row in rows]
 
 
 def reduce_fit(parts, profile):
@@ -975,7 +978,7 @@ def _main(argv):
             with (a.out/"records.pickle").open("wb") as f:
                 pickle.dump(dict(cell=stage_cell, pooled=pooled, records=rec, coverage=cover), f,
                             protocol=pickle.HIGHEST_PROTOCOL)
-            (scratch/"ledger.ndjson").replace(a.out/"ledger.ndjson")
+            move_into(scratch/"ledger.ndjson", a.out/"ledger.ndjson")
             writejson(a.out/"part.json", dict(stage=a.stage, cell=stage_cell, resource=PROFILE.name,
                       input_sha256=digest.hexdigest(), counts=audited_counts[stage_cell],
                       audit_by_week=input_audit[stage_cell], fit_sha256=sha256(a.fit.read_bytes()).hexdigest(),
@@ -987,7 +990,32 @@ def _main(argv):
         if freeze_sha256:
             writejson(a.out/"protocol.json", dict(freeze_sha256=freeze_sha256, scope=freeze_scope))
         for name in ("ledger.ndjson", "summary.json", "report.md"):
-            (scratch/name).replace(a.out/name)
+            move_into(scratch/name, a.out/name)
+
+
+def move_into(source, target):
+    """Move a finished output from scratch into the results directory, durably.
+
+    The scratch may be on another file system (ONE_REPORT_SCRATCH=/srv/rnd/z), where a rename fails with EXDEV:
+    then copy into a temporary file beside the target, fsync it, and rename it into place."""
+    import errno, shutil
+    try:
+        os.replace(source, target)
+    except OSError as e:
+        if e.errno != errno.EXDEV:
+            raise
+        tmp = target.with_name(f".{target.name}.partial")
+        with source.open("rb") as f, tmp.open("wb") as out:
+            shutil.copyfileobj(f, out, 1 << 20)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp, target)
+        source.unlink()
+    directory = os.open(target.parent, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
 
 
 if __name__=="__main__":

@@ -532,6 +532,16 @@ class ProtocolTest(unittest.TestCase):
         cpu("stage","fit","c")
         cpu("open-campaign",error="fit.json")
         cpu("reduce-fit")
+        fit = results/"staged/fit.json"
+        before = fit.read_bytes()
+        fit.write_bytes(json.dumps(dict(json.loads(before), spread=123.0)).encode())   # a stale or edited fit
+        cpu("open-campaign",error="not the reduction of the sealed b and c parts")
+        fit.write_bytes(before)
+        manifest = root/"data/google-clusterdata-2019/v3/manifest.tsv"
+        rows = manifest.read_bytes()
+        manifest.write_bytes(rows+b"a\tinstance_usage\tinstance_usage-000000000999.parquet.gz\tAAAA\t1\n")
+        cpu("open-campaign",error="downloader rows differ from its audited input manifest")
+        manifest.write_bytes(rows)
         cpu("open-campaign")
         cpu("open-campaign",error="FileExistsError")
         cpu("confirm",error="staged confirmation exists")
@@ -556,11 +566,22 @@ class ProtocolTest(unittest.TestCase):
         cpu("stage","evaluate","d","--retry","corrected receipt",error="changed after its outcomes were opened")
         receipt.write_bytes(before)
         cpu("stage","evaluate","d","--retry","fixture worker failure")
+        # A different source listing for an unattempted cell, still consistent for its own audit, is refused.
+        listing = root/"data/google-clusterdata-2019/v3/processed/e/source-inventory.tsv"
+        before = listing.read_bytes()
+        listing.write_bytes(before+b"x\tinstance_usage\tinstance_usage-000000000999.parquet.gz\tAAAA\t1\n")
+        cpu("stage","evaluate","e",error="differs from the campaign's")
+        listing.write_bytes(before)
         log = [json.loads(x) for x in (results/"staged/stages.log").read_text().splitlines()]
         self.assertEqual([(e["cell"],e["attempt"]) for e in log if e["cell"]=="d"],[("d",1),("d",2)])
         for cell in "efgh":
             cpu("stage","evaluate",cell)
         cpu("stage","evaluate","d",error="FileExistsError")
+        sealed = results/"staged/b/part/complete.json"
+        before = sealed.read_bytes()
+        sealed.write_bytes(json.dumps(dict(json.loads(before), attempt=9)).encode())   # a part from another run
+        cpu("finalize",error="differ from those the campaign opened with")
+        sealed.write_bytes(before)
         part = results/"staged/e/part/ledger.ndjson"
         before = part.read_bytes()
         part.write_bytes(before+b"\n")

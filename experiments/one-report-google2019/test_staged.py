@@ -90,6 +90,37 @@ class Staged(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Empty required development stratum"):
             run.reduce_fit([part, dict(part, counts={"c": 0}, dev=[], xs=[])], CPU)
 
+    def test_huge_exact_fractions_survive_json(self):
+        from fractions import Fraction
+        big = Fraction(3**10000 + 1, 7**6000)   # both well past the 4,300-digit decimal limit
+        vector = {p: (-big if n % 2 else big, 0.5) for n, p in enumerate(CPU.grid)}
+        text = json.dumps(run.encode_vectors([vector], CPU))
+        self.assertEqual(run.decode_vectors(json.loads(text), CPU), [vector])
+
+
+class MoveInto(unittest.TestCase):
+    def test_cross_filesystem_move_copies_durably(self):
+        import errno
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        real = os.replace
+        def cross(src, dst):
+            if Path(src).name == "ledger.ndjson":
+                raise OSError(errno.EXDEV, "Invalid cross-device link")
+            return real(src, dst)
+        with TemporaryDirectory() as a, TemporaryDirectory() as b:
+            source, target = Path(a)/"ledger.ndjson", Path(b)/"ledger.ndjson"
+            source.write_text("x\n")
+            with patch("run.os.replace", side_effect=cross):
+                run.move_into(source, target)
+            self.assertEqual(target.read_text(), "x\n")
+            self.assertFalse(source.exists())
+            self.assertEqual([q.name for q in Path(b).iterdir()], ["ledger.ndjson"])
+            source.write_text("y\n")
+            with patch("run.os.replace", side_effect=OSError(errno.EACCES, "denied")):
+                with self.assertRaises(PermissionError):
+                    run.move_into(source, target)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -297,11 +297,11 @@ def confirm(retry=None):
         raise ValueError("use protocol.py confirm for a two-resource freeze")
     if CONFIRMATION.exists():
         raise FileExistsError(CONFIRMATION)
-    if STAGED.exists():
-        raise ValueError("a staged confirmation exists; the single pass is excluded")
     with exclusive() as lock:
         if CONFIRMATION.exists():
             raise FileExistsError(CONFIRMATION)
+        if STAGED.exists():  # checked under the lock: stage() creates it only while holding the lock
+            raise ValueError("a staged confirmation exists; the single pass is excluded")
         for left in sorted(RESULTS.glob(".confirm-attempt-*")):  # killed before its handler ran
             preserve(left, int(left.name.rsplit("-", 1)[1]), "abandoned: the confirming process ended abruptly")
         token = secrets.token_hex(32)
@@ -380,6 +380,10 @@ def light_chain(chain):
     scripts = [q for q in EXPERIMENT.glob("*.py") if not q.name.startswith("test_")]
     scripts.extend((EXPERIMENT/"sql").rglob("*.py"))
     audit = protocol.audit_dir("a", "cpu")
+    import csv
+    with (audit/"input-manifest.tsv").open() as f:
+        if list(csv.reader(f, delimiter="\t")) != protocol.manifest_rows("a"):
+            raise ValueError("cell a's downloader rows differ from its audited input manifest")
     evidence = {}
     for key in chain["evidence_sha256"]:
         evidence[key] = digest(protocol.planning_funnels()/key.split("/", 1)[1] if key.startswith("funnel-local/")
@@ -456,6 +460,28 @@ def receipt(cell):
     return digest(protocol.audit_dir(cell, "cpu")/"passed.json")
 
 
+def source_identity(cell):
+    """The cell's independent source listing (the public bucket's shard list with md5s and sizes, which
+    verify_provenance checks every usage shard against) and its input manifest rows, in the audit's TSV layout."""
+    import csv
+    import io
+    rows = io.StringIO()
+    csv.writer(rows, delimiter="\t", lineterminator="\n").writerows(protocol.manifest_rows(cell))
+    listing = protocol.DATA/"processed"/cell/"source-inventory.tsv"
+    if not listing.exists():
+        raise ValueError(f"no source listing for {cell}: regenerate its funnel before opening the campaign")
+    return dict(source_inventory=digest(listing), input_manifest=sha256(rows.getvalue().encode()).hexdigest())
+
+
+def check_sources(cell):
+    """An evaluation cell must use the sources pinned when the campaign opened, and its audit must have read them."""
+    pinned = read(CAMPAIGN)["sources"][cell]
+    if source_identity(cell) != pinned:
+        raise ValueError(f"{cell} source listing or input manifest differs from the campaign's")
+    if digest(protocol.audit_dir(cell, "cpu")/"input-manifest.tsv") != pinned["input_manifest"]:
+        raise ValueError(f"{cell} audit read a different input manifest than the campaign pinned")
+
+
 def part_dir(cell):
     return STAGED/cell/"part"
 
@@ -497,6 +523,7 @@ def check_stage(stage, cell, fit_path):
         campaign = read(CAMPAIGN)
         if Path(fit_path).resolve() != FIT.resolve() or digest(FIT) != campaign["fit_sha256"]:
             raise ValueError("evaluation must use the campaign's fit")
+        check_sources(cell)
     try:
         with (STAGED/cell/f"attempt-{entry['attempt']}"/"scorer").open("x") as f:
             f.write(f"{os.getpid()}\n")
@@ -523,30 +550,45 @@ def mark_stage_opened(stage, cell):
 GB = 1 << 30
 
 
+def space_needed(needs, what):
+    """needs: [(path, bytes, physical bytes on the root disk)]. Paths on one file system share its free space;
+    anything written to the root disk (directly or through the zstd loop at /srv/rnd/z) must keep it below 80%."""
+    margin = float(os.environ.get("ONE_REPORT_DISK_MARGIN_GB", "10"))*GB
+    by_device, root_growth, problems = {}, 0, []
+    for path, size, physical in needs:
+        path.mkdir(parents=True, exist_ok=True)
+        device = os.stat(path).st_dev
+        by_device.setdefault(device, [path, 0])[1] += size
+        if device == os.stat("/").st_dev or str(path.resolve()).startswith("/srv/rnd/z"):
+            root_growth += physical
+    for device, (path, size) in by_device.items():
+        if shutil.disk_usage(path).free < size + margin:
+            problems.append(f"{path} needs {(size+margin)/GB:.0f} GB free on its file system")
+    root = shutil.disk_usage("/")
+    if (root.used + root_growth)/root.total > .80:
+        problems.append(f"the root disk would exceed 80% ({(root.used+root_growth)/root.total:.0%})")
+    if problems:
+        raise ValueError(f"disk gate for {what}: " + "; ".join(problems))
+
+
 def disk_gate(cell):
-    """Refuse a stage, before it claims anything, if one cell's replay cannot fit. Estimates are from cell a:
-    the row spool is ~1.7x the audited snapshot (120 GB for 73 GB) and the part (diagnostics, records, journals)
-    ~0.2x. ONE_REPORT_SCRATCH_COMPRESSION is the physical compression of the scratch filesystem (the zstd loop
-    at /srv/rnd/z measured ~3x; default 1, i.e. none assumed); its physical growth lands on the root disk, which
-    must stay below 80%."""
+    """Refuse a stage, before it claims anything, if one cell's replay cannot fit. Estimates are from cell a
+    (73 GB snapshot): the row spool is ~1.7x the audited snapshot (120 GB), the diagnostics spill beside it is
+    taken as 0.2x (the finished diagnostics.json is 0.12x) and the part (diagnostics, records, journals) 0.2x
+    (10.5 GB measured). ONE_REPORT_SCRATCH_COMPRESSION is the physical compression of the scratch filesystem (the
+    zstd loop at /srv/rnd/z measured ~3x; default 1, i.e. none assumed). The gate runs after the cell's audit,
+    which needs its own space; finalize has its own gate."""
     snapshot = snapshot_dir(cell, "cpu")
     size = sum(q.stat().st_size for q in snapshot.rglob("*") if q.is_file())
-    margin = float(os.environ.get("ONE_REPORT_DISK_MARGIN_GB", "10"))*GB
     scratch = Path(os.environ.get("ONE_REPORT_SCRATCH") or ROOT/".state")
-    scratch.mkdir(parents=True, exist_ok=True)
-    spool = 1.7*size
-    problems = []
-    if shutil.disk_usage(scratch).free < spool + margin:
-        problems.append(f"scratch {scratch} needs {(spool+margin)/GB:.0f} GB free")
-    if shutil.disk_usage(RESULTS).free < .2*size + margin:
-        problems.append(f"results need {(.2*size+margin)/GB:.0f} GB free")
-    physical = spool/float(os.environ.get("ONE_REPORT_SCRATCH_COMPRESSION", "1"))
-    root = shutil.disk_usage("/")
-    if os.stat(scratch).st_dev == os.stat("/").st_dev or str(scratch.resolve()).startswith("/srv/rnd/z"):
-        if (root.used + physical)/root.total > .80:
-            problems.append(f"the root disk would exceed 80% ({(root.used+physical)/root.total:.0%})")
-    if problems:
-        raise ValueError(f"disk gate for {cell}: " + "; ".join(problems))
+    work = (1.7 + .2)*size
+    compression = float(os.environ.get("ONE_REPORT_SCRATCH_COMPRESSION", "1"))
+    space_needed([(scratch, work, work/compression), (STAGED, .2*size, .2*size)], cell)
+
+
+def exclude_single_pass():
+    if CLAIM.exists() or CONFIRMATION.exists():
+        raise ValueError("a single-pass confirmation exists; staged confirmation is excluded")
 
 
 def stage(kind, cell, retry=None):
@@ -554,20 +596,18 @@ def stage(kind, cell, retry=None):
     run_stage = dict(fit="fit-cell", evaluate="evaluate-cell")[kind]
     if cell not in (FIT_CELLS if kind == "fit" else EVAL_CELLS):
         raise ValueError(f"{kind} does not take cell {cell}")
-    if CLAIM.exists() or CONFIRMATION.exists():
-        raise ValueError("a single-pass confirmation exists; staged confirmation is excluded")
     freeze_digest = verify_staged()
-    if kind == "fit" and FIT.exists():
-        raise ValueError("the fit is already reduced")
-    if kind == "evaluate" and not CAMPAIGN.exists():
-        raise ValueError("open the campaign before evaluating d-h")
-    if part_dir(cell).exists():
-        raise FileExistsError(part_dir(cell))
-    STAGED.mkdir(exist_ok=True)
-    (STAGED/cell).mkdir(exist_ok=True)
     with exclusive() as lock:
+        # Under the lock, so a concurrent single pass and this stage cannot both pass the mode exclusion.
+        exclude_single_pass()
+        if kind == "fit" and FIT.exists():
+            raise ValueError("the fit is already reduced")
+        if kind == "evaluate" and not CAMPAIGN.exists():
+            raise ValueError("open the campaign before evaluating d-h")
         if part_dir(cell).exists():
             raise FileExistsError(part_dir(cell))
+        STAGED.mkdir(exist_ok=True)
+        (STAGED/cell).mkdir(exist_ok=True)
         for left in sorted((STAGED/cell).glob("attempt-*")):
             preserve_stage(left, cell, "abandoned: the stage process ended abruptly")
         entries = stage_log()
@@ -576,6 +616,8 @@ def stage(kind, cell, retry=None):
             raise ValueError(f"{cell} was attempted before; --retry needs a reason")
         if not mine and retry is not None:
             raise ValueError(f"--retry needs an earlier attempt of {cell}")
+        if kind == "evaluate":
+            check_sources(cell)  # before the audit: a re-fetched listing can be consistent with a new audit
         protocol.audited(cell)  # validate the receipt against its snapshot before binding it
         disk_gate(cell)
         current = receipt(cell)
@@ -604,15 +646,24 @@ def stage(kind, cell, retry=None):
             protocol.audited(cell)  # rehash the snapshot after use: the replayed files were the audited ones
             if receipt(cell) != current or verify_staged() != freeze_digest:
                 raise ValueError("receipt or freeze changed during the stage")
+            if kind == "evaluate":
+                check_sources(cell)
             files = [q for q in out.rglob("*") if q.is_file()]
+            for q in files:  # the payload is durable before the part is sealed and published
+                with q.open("rb+") as f:
+                    os.fsync(f.fileno())
             writejson(out/"complete.json", dict(cell=cell, stage=run_stage, attempt=attempt, receipt=current,
                       freeze_sha256=freeze_digest, files=protocol.hashes(out, files)))
             with (out/"complete.json").open("rb+") as f:
                 os.fsync(f.fileno())
+            for directory in sorted({q.parent for q in files} | {out}, key=lambda d: -len(d.parts)):
+                fsync_dir(directory)
         except BaseException as error:
             preserve_stage(work, cell, repr(error))
             raise
         out.rename(part_dir(cell))
+        fsync_dir(STAGED/cell)
+        fsync_dir(work)
         for marker in ("scorer", "opened"):
             (work/marker).unlink()
         work.rmdir()
@@ -628,31 +679,45 @@ def preserve_stage(work, cell, error):
     work.rename(STAGED/cell/f"failed-{attempt}")
 
 
-def reduce_staged_fit():
+def derived_fit():
+    """The fit reduced from the sealed b and c parts, in its JSON form."""
     import run
-    verify_staged()
     parts = []
     for cell in FIT_CELLS:
         sealed_part(cell)
         parts.append(read(part_dir(cell)/"fit-contribution.json"))
-    publish_json(FIT, run.reduce_fit(parts, PROFILES["cpu"]))
+    return json.loads(json.dumps(run.reduce_fit(parts, PROFILES["cpu"])))
+
+
+def check_fit():
+    if read(FIT) != derived_fit():
+        raise ValueError("fit.json is not the reduction of the sealed b and c parts")
+
+
+def reduce_staged_fit():
+    verify_staged()
+    with exclusive():
+        exclude_single_pass()
+        publish_json(FIT, derived_fit())
     return FIT
 
 
 def open_campaign():
     """The single opening of d-h: binds the freeze, the fit and the b-c parts before any d-h outcome is scored.
-    The d-h source identity (candidates, bindings, extraction recipe, manifest prefix) is already fixed by the
-    freeze chain; each evaluation stage checks its receipt against it through protocol.audited."""
+    The d-h candidates, bindings, extraction recipe and manifest prefix are fixed by the freeze chain; each
+    cell's source listing and input manifest rows are pinned here, and each evaluation stage checks them."""
     freeze_digest = verify_staged()
-    if CLAIM.exists() or CONFIRMATION.exists():
-        raise ValueError("a single-pass confirmation exists; staged confirmation is excluded")
-    record = dict(utc=datetime.now(timezone.utc).isoformat(), freeze_sha256=freeze_digest, fit_sha256=digest(FIT),
-                  development_parts={c: digest(part_dir(c)/"complete.json") for c in FIT_CELLS},
-                  development_receipts={c: sealed_part(c)["receipt"] for c in FIT_CELLS},
-                  evaluation_cells=list(EVAL_CELLS),
-                  planned_sources={c: read(FREEZE)["record"]["chains"]["cpu"]["evidence_sha256"][
-                      f"funnel-local/{c}/candidate-binding.json"] for c in EVAL_CELLS})
-    publish_json(CAMPAIGN, record)
+    with exclusive():
+        exclude_single_pass()
+        check_fit()
+        record = dict(utc=datetime.now(timezone.utc).isoformat(), freeze_sha256=freeze_digest, fit_sha256=digest(FIT),
+                      development_parts={c: digest(part_dir(c)/"complete.json") for c in FIT_CELLS},
+                      development_receipts={c: sealed_part(c)["receipt"] for c in FIT_CELLS},
+                      evaluation_cells=list(EVAL_CELLS),
+                      planned_sources={c: read(FREEZE)["record"]["chains"]["cpu"]["evidence_sha256"][
+                          f"funnel-local/{c}/candidate-binding.json"] for c in EVAL_CELLS},
+                      sources={c: source_identity(c) for c in EVAL_CELLS})
+        publish_json(CAMPAIGN, record)
     return CAMPAIGN
 
 
@@ -702,9 +767,16 @@ def finalize():
     if CONFIRMATION.exists():
         raise FileExistsError(CONFIRMATION)
     parts = {c: sealed_part(c) for c in FIT_CELLS + EVAL_CELLS}
+    if ({c: digest(part_dir(c)/"complete.json") for c in FIT_CELLS} != campaign["development_parts"]
+            or {c: parts[c]["receipt"] for c in FIT_CELLS} != campaign["development_receipts"]):
+        raise ValueError("the b-c parts differ from those the campaign opened with")
+    check_fit()
     meta = {c: read(part_dir(c)/"part.json") for c in parts}
     if any(meta[c]["fit_sha256"] != campaign["fit_sha256"] for c in EVAL_CELLS):
         raise ValueError("an evaluation part used a different fit")
+    copies = sum((part_dir(c)/name).stat().st_size for c in FIT_CELLS + EVAL_CELLS for name in
+                 ["diagnostics.json"] + (["ledger.ndjson", *meta[c]["journals"].values()] if c in EVAL_CELLS else []))
+    space_needed([(RESULTS, 1.1*copies, 0)], "finalize")  # its assembled copy of every diagnostics and journal
     fit = read(FIT)
     profile = PROFILES["cpu"]
     with exclusive(), TemporaryDirectory(dir=RESULTS, prefix=".staged-final-") as tmp:
