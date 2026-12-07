@@ -1,6 +1,8 @@
 """Pre-freeze transfer check (run.py --transfer): a development cell replays like the cell-a pilot."""
 import json
 import os
+from contextlib import redirect_stderr
+from io import StringIO
 import unittest
 from unittest.mock import patch
 
@@ -85,6 +87,12 @@ class Transfer(unittest.TestCase):
     def test_cli_requires_one_development_snapshot(self):
         with self.assertRaises(SystemExit):
             run.main(["--synthetic", "--transfer", "--out", "/nonexistent"])
+
+    def test_cli_refuses_unaudited_modes_and_variants(self):
+        for extra in (["--input-smoke"], ["--diagnostics-only"], ["--pdt"], ["--shorter"], ["--full-hours"]):
+            with self.subTest(extra=extra), self.assertRaises(SystemExit), redirect_stderr(StringIO()) as err:
+                run.main(["--transfer", "--local-extraction", "/nonexistent", "--out", "/nonexistent", *extra])
+            self.assertIn("locked rule only", err.getvalue())
 
 
 if __name__ == "__main__":

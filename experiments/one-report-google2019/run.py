@@ -796,6 +796,9 @@ def _main(argv):
     if a.transfer and (a.phase != "pilot" or a.configs or a.stage or a.manifest or not a.local_extraction
                        or len(a.local_extraction) != 1):
         p.error("--transfer replays exactly one audited development snapshot in the pilot phase")
+    if a.transfer and (a.input_smoke or a.diagnostics_only or a.pdt or a.shorter or a.full_hours):
+        # Load-only modes skip the audit; variants would allow choosing among b/c outcomes (Codex review 2026-12-07).
+        p.error("--transfer scores the audited snapshot with the locked rule only: no smoke, diagnostics-only or variants")
     synthetic = bool(a.synthetic or a.synthetic_large is not None or a.fixture_input)
     if a.synthetic_large is not None and a.synthetic_large < 16:
         p.error("large fixture requires at least 16 collections")
