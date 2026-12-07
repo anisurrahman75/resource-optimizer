@@ -88,6 +88,12 @@ class Transfer(unittest.TestCase):
         with self.assertRaises(SystemExit):
             run.main(["--synthetic", "--transfer", "--out", "/nonexistent"])
 
+    def test_cli_requires_the_cpu_resource(self):
+        from resources import MEMORY
+        with patch("run.PROFILE", MEMORY), self.assertRaises(SystemExit), redirect_stderr(StringIO()) as err:
+            run.main(["--transfer", "--local-extraction", "/nonexistent", "--out", "/nonexistent"])
+        self.assertIn("locked CPU rule", err.getvalue())
+
     def test_cli_refuses_unaudited_modes_and_variants(self):
         for extra in (["--input-smoke"], ["--diagnostics-only"], ["--pdt"], ["--shorter"], ["--full-hours"]):
             with self.subTest(extra=extra), self.assertRaises(SystemExit), redirect_stderr(StringIO()) as err:

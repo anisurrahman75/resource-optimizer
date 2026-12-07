@@ -799,6 +799,9 @@ def _main(argv):
     if a.transfer and (a.input_smoke or a.diagnostics_only or a.pdt or a.shorter or a.full_hours):
         # Load-only modes skip the audit; variants would allow choosing among b/c outcomes (Codex review 2026-12-07).
         p.error("--transfer scores the audited snapshot with the locked rule only: no smoke, diagnostics-only or variants")
+    if a.transfer and PROFILE.name != "cpu":
+        # The locked E-class rule is a CPU method; a memory replay would carry the transfer label without it.
+        p.error("--transfer checks the locked CPU rule: set ONE_REPORT_RESOURCE=cpu")
     synthetic = bool(a.synthetic or a.synthetic_large is not None or a.fixture_input)
     if a.synthetic_large is not None and a.synthetic_large < 16:
         p.error("large fixture requires at least 16 collections")
