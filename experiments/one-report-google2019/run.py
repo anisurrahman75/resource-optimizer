@@ -1007,16 +1007,18 @@ def move_into(source, target):
         if e.errno != errno.EXDEV:
             raise
         import tempfile
-        handle, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")  # unique per writer
-        try:
-            with source.open("rb") as f, os.fdopen(handle, "wb") as out:
-                shutil.copyfileobj(f, out, 1 << 20)
-                out.flush()
-                os.fsync(out.fileno())
-            os.replace(tmp, target)
-        except BaseException:
-            Path(tmp).unlink(missing_ok=True)
-            raise
+        with source.open("rb") as f:
+            handle, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")  # unique per writer
+            try:
+                with os.fdopen(handle, "wb") as out:
+                    os.fchmod(out.fileno(), os.fstat(f.fileno()).st_mode & 0o7777)  # keep the source's mode
+                    shutil.copyfileobj(f, out, 1 << 20)
+                    out.flush()
+                    os.fsync(out.fileno())
+                os.replace(tmp, target)
+            except BaseException:
+                Path(tmp).unlink(missing_ok=True)
+                raise
         source.unlink()
     directory = os.open(target.parent, os.O_RDONLY)
     try:

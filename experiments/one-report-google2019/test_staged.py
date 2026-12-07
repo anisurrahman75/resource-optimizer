@@ -125,6 +125,11 @@ class MoveInto(unittest.TestCase):
             with patch("run.os.replace", side_effect=cross):
                 run.move_into(source, target)
             self.assertEqual((other.read_text(), target.read_text()), ("theirs\n", "z\n"))
+            source.write_text("m\n")
+            source.chmod(0o640)
+            with patch("run.os.replace", side_effect=cross):
+                run.move_into(source, target)
+            self.assertEqual(target.stat().st_mode & 0o777, 0o640)   # the published file keeps the source's mode
             other.unlink()
             source.write_text("y\n")
             with patch("run.os.replace", side_effect=OSError(errno.EACCES, "denied")):

@@ -309,6 +309,7 @@ def confirm(retry=None):
         # Not a temporary directory: a failed attempt keeps its journals as evidence. Owner-only.
         work = attempt_dir(attempt)
         work.mkdir(mode=0o700)
+        fsync_dir(RESULTS)
         out = work/"confirmation"
         target = out/"cpu"
         env = {k: v for k, v in os.environ.items() if k not in ("ONE_REPORT_CHECKPOINT", TOKEN, LOCK_FD)}
@@ -470,13 +471,13 @@ def source_identity(cell):
     listing = protocol.DATA/"processed"/cell/"source-inventory.tsv"
     if not listing.exists():
         raise ValueError(f"no source listing for {cell}: regenerate its funnel before opening the campaign")
-    with listing.open() as f:
-        tables = {r[1] for r in csv.reader(f, delimiter="\t") if len(r) == 5 and r[0] == cell
-                  and r[2].endswith(".parquet.gz")}
+    data = listing.read_bytes()  # validate and hash the same bytes
+    tables = {r[1] for r in csv.reader(io.StringIO(data.decode()), delimiter="\t") if len(r) == 5
+              and r[0] == cell and r[2].endswith(".parquet.gz")}
     missing = {"collection_events", "instance_events", "instance_usage"} - tables
     if missing:  # the campaign seals this listing once: it must already be the full public listing
         raise ValueError(f"source listing for {cell} lacks {', '.join(sorted(missing))} shards")
-    return dict(source_inventory=digest(listing), input_manifest=sha256(rows.getvalue().encode()).hexdigest())
+    return dict(source_inventory=sha256(data).hexdigest(), input_manifest=sha256(rows.getvalue().encode()).hexdigest())
 
 
 def check_sources(cell):
@@ -642,6 +643,7 @@ def stage(kind, cell, retry=None):
         write_log(STAGE_LOG, entries + [entry])
         work = STAGED/cell/f"attempt-{attempt}"
         work.mkdir(mode=0o700)
+        fsync_dir(STAGED/cell)  # the attempt (and later its opened marker) survives a crash before scoring
         out = work/"part"
         env = {k: v for k, v in os.environ.items() if k not in ("ONE_REPORT_CHECKPOINT", TOKEN, LOCK_FD)}
         env.update(ONE_REPORT_RESOURCE="cpu", **{TOKEN: token, LOCK_FD: str(lock.fileno())})
