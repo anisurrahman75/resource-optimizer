@@ -333,11 +333,24 @@ def _replay_cohort(jobs, profiles, fit_cells, evaluation_cells, parity, archive,
     def history(job, t):
         return week(job,t,shorter=shorter)
 
-    def outcome(job,t):
+    # A heavy job holds up to three weeks at once (lookback, close-time and matured outcome). Each drops the
+    # per-piece lists the replay never reads as soon as it is built, so the next one is built beside lean
+    # copies: forecasting reads peaks, samples and totals; scoring reads pieces, measurements, peaks and totals.
+    # Dropped fields become None so that any later reader fails loudly. (Measured on cell a: pieces 40%,
+    # samples 30%, measurements 26% of a week's allocation.)
+    def lookback(job, t):
         w = history(job,t)
+        w.pieces = w.measurements = None
+        return w
+
+    def lean_outcome(w):
         if full_hours:
             w.peaks = frequency_hours(w)
+        w.samples = None
         return w
+
+    def outcome(job,t):
+        return lean_outcome(history(job,t))
     def items(cell, metadata=False, include=None):
         if hasattr(jobs, "items_for"):
             return jobs.items_for(cell, metadata, include)
@@ -385,7 +398,7 @@ def _replay_cohort(jobs, profiles, fit_cells, evaluation_cells, parity, archive,
             counts[cell] = 0
             include = (lambda i:i%2==0) if cell=="a" else None
             def train(arms, runs, counts, xs):
-                histories = [history(job,0) for job in arms]
+                histories = [lookback(job,0) for job in arms]
                 starts = [initial(job,time_at(1)) for job in arms]
                 if None in starts or not all(h.usable for h in histories):
                     return
@@ -474,7 +487,7 @@ def _replay_cohort(jobs, profiles, fit_cells, evaluation_cells, parity, archive,
             include = runs[0].prev.__contains__ if t == 3 else (
                 lambda i: cell != "a" or parity is None or i%2 == parity)
             def evaluate_one(i, arms, runs, archive, issue_archive, fixed_score):
-                histories = [history(job,t-1) for job in arms]
+                histories = [lookback(job,t-1) for job in arms]
                 if joint and (not all(h.usable for h in histories) or
                               t == 2 and any(initial(job,time_at(t)) is None for job in arms)):
                     return
@@ -483,13 +496,9 @@ def _replay_cohort(jobs, profiles, fit_cells, evaluation_cells, parity, archive,
                     return Forecast(histories[arm],time_at(t),"America/Los_Angeles" if pdt else ZONES[cell],profile)
                 @cache
                 def outcomes(arm):
-                    closed = history(arms[arm],t)
+                    closed = lean_outcome(history(arms[arm],t))
                     f = matured_outcome(arms[arm],closed,shorter)
-                    if full_hours:
-                        closed.peaks = frequency_hours(closed)
-                        if f is not closed:
-                            f.peaks = frequency_hours(f)
-                    return closed, f
+                    return closed, f if f is closed else lean_outcome(f)
                 @cache
                 def scorers(arm,shape):
                     closed,f = outcomes(arm)
