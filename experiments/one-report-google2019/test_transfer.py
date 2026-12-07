@@ -52,6 +52,36 @@ class Transfer(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not take cell b"):
             run.replay(jobs, False, cell="b")
 
+    def test_cli_publishes_a_transfer_ledger(self):
+        """The whole CLI path on an audited b snapshot: ledger, journals, diagnostics and report, all cell b,
+        scored on odd IDs, labelled as a transfer check (Codex review 2026-12-07: diagnostics used to select a)."""
+        from contextlib import ExitStack
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from test_parallel_replay import ReplayTests
+        with TemporaryDirectory() as tmp:
+            helper = ReplayTests()
+            helper.root, helper.rows = Path(tmp), fixture(17)
+            directory, counts = helper.snapshot(cell="b")
+            out = Path(tmp)/"transfer-b"
+            with ExitStack() as stack:
+                stack.enter_context(patch("protocol.audit_dir", return_value=Path(tmp)))
+                stack.enter_context(patch("protocol.audited", return_value=(directory, counts)))
+                stack.enter_context(patch.dict(os.environ, ONE_REPORT_SCRATCH=tmp, ONE_REPORT_WORKERS="2",
+                                               ONE_REPORT_SPOOL_CACHE="", ONE_REPORT_DUCKDB_THREADS="1"))
+                os.environ.pop("ONE_REPORT_CHECKPOINT", None)
+                run.main(["--transfer", "--local-extraction", str(directory), "--draws", "2", "--out", str(out)])
+            ledger = [json.loads(l) for l in (out/"ledger.ndjson").read_text().splitlines()]
+            self.assertTrue(ledger)
+            self.assertTrue(all(e["cell"] == "b" and e["id"] % 2 == 1 for e in ledger))
+            self.assertEqual({e["label"] for e in ledger}, {"Observed transfer cohort"})
+            summary = json.loads((out/"summary.json").read_text())
+            self.assertEqual(summary["phase"], "transfer")
+            diagnostics = json.loads((out/"diagnostics.json").read_text())
+            self.assertEqual(set(diagnostics), {"b"})
+            journal = [json.loads(l) for f in out.glob("issues*") for l in f.read_text().splitlines()]
+            self.assertTrue(journal and all(e["cell"] == "b" and e["id"] % 2 == 1 for e in journal))
+
     def test_cli_requires_one_development_snapshot(self):
         with self.assertRaises(SystemExit):
             run.main(["--synthetic", "--transfer", "--out", "/nonexistent"])

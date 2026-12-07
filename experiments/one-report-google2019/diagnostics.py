@@ -145,7 +145,9 @@ def diagnostics(items, cells, pilot=False, shorter=False, full_hours=False, pdt=
         ids = identities(items(cell, metadata=True), cell, time_at(3))
         zone = "America/Los_Angeles" if pdt else ZONES[cell]
         def inspect(i, job):
-            return inspect_job(job, cell in "bc" or (pilot and i%2 == 0), zone, shorter, full_hours)
+            # development (training) jobs: even IDs in a pilot (cell a, or one b/c cell in a transfer check);
+            # otherwise all of b and c (unchanged for every earlier caller: their pilots replay only cell a)
+            return inspect_job(job, i%2 == 0 if pilot else cell in "bc", zone, shorter, full_hours)
         source = (((i, inspect(i, job)) for (_, i), job in items(cell)) if each is None
                   else each(cell, inspect))
         metric = PROFILE.exposure_metric

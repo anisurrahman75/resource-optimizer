@@ -928,7 +928,8 @@ def _main(argv):
             if freeze_scope == "cpu":
                 mark_opened()
         def publish_diagnostics():
-            diag=diagnostics(jobs.items_for,stage_cell if a.stage else "a" if a.phase=="pilot" else "bcdefgh",a.phase=="pilot",
+            pilot_cell = next(iter(local_cells)) if a.transfer else "a"
+            diag=diagnostics(jobs.items_for,stage_cell if a.stage else pilot_cell if a.phase=="pilot" else "bcdefgh",a.phase=="pilot",
                              shorter=a.shorter,full_hours=a.full_hours,pdt=a.pdt,each=inspect_each(jobs),spill=scratch)
             for cell in local_cells:
                 if cell not in audited_counts:
@@ -1006,7 +1007,7 @@ def _main(argv):
                       audit_by_week=input_audit[stage_cell], fit_sha256=sha256(a.fit.read_bytes()).hexdigest(),
                       journals=journals, freeze_sha256=freeze_sha256))
             return
-        report(scratch, pooled, rec, cover, a.draws, synthetic, fingerprint, a.phase,
+        report(scratch, pooled, rec, cover, a.draws, synthetic, fingerprint, cohort,
                input_mode="spool-cache" if use_cache else None, archived=True, development=development,input_audit=input_audit,journals=journals,
                variants=dict(pdt=a.pdt,full_hours=a.full_hours,shorter=a.shorter))
         if freeze_sha256:
