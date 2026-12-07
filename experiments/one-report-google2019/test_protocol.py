@@ -536,7 +536,15 @@ class ProtocolTest(unittest.TestCase):
         before = fit.read_bytes()
         fit.write_bytes(json.dumps(dict(json.loads(before), spread=123.0)).encode())   # a stale or edited fit
         cpu("open-campaign",error="not the reduction of the sealed b and c parts")
+        index = json.loads(before)
+        fit.write_bytes(json.dumps(dict(index, pooled=float(index["pooled"]))).encode())   # equal value, wrong type
+        cpu("open-campaign",error="not the reduction of the sealed b and c parts")
         fit.write_bytes(before)
+        listing = root/"data/google-clusterdata-2019/v3/processed/f/source-inventory.tsv"
+        full = listing.read_bytes()
+        listing.write_bytes(b"".join(line+b"\n" for line in full.splitlines() if b"\tinstance_usage\t" not in line))
+        cpu("open-campaign",error="source listing for f lacks instance_usage shards")
+        listing.write_bytes(full)
         manifest = root/"data/google-clusterdata-2019/v3/manifest.tsv"
         rows = manifest.read_bytes()
         manifest.write_bytes(rows+b"a\tinstance_usage\tinstance_usage-000000000999.parquet.gz\tAAAA\t1\n")

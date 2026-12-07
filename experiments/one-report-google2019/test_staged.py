@@ -96,6 +96,9 @@ class Staged(unittest.TestCase):
         vector = {p: (-big if n % 2 else big, 0.5) for n, p in enumerate(CPU.grid)}
         text = json.dumps(run.encode_vectors([vector], CPU))
         self.assertEqual(run.decode_vectors(json.loads(text), CPU), [vector])
+        small = {p: (Fraction(n + 1, 3), 0.25) for n, p in enumerate(CPU.grid)}
+        legacy = [[[f.numerator, f.denominator, c] for f, c in (small[p] for p in CPU.grid)]]
+        self.assertEqual(run.decode_vectors(legacy, CPU), [small])   # contributions saved before hex encoding
 
 
 class MoveInto(unittest.TestCase):
@@ -116,6 +119,13 @@ class MoveInto(unittest.TestCase):
             self.assertEqual(target.read_text(), "x\n")
             self.assertFalse(source.exists())
             self.assertEqual([q.name for q in Path(b).iterdir()], ["ledger.ndjson"])
+            other = Path(b)/".ledger.ndjson.partial"   # another writer's name must not be reused
+            other.write_text("theirs\n")
+            source.write_text("z\n")
+            with patch("run.os.replace", side_effect=cross):
+                run.move_into(source, target)
+            self.assertEqual((other.read_text(), target.read_text()), ("theirs\n", "z\n"))
+            other.unlink()
             source.write_text("y\n")
             with patch("run.os.replace", side_effect=OSError(errno.EACCES, "denied")):
                 with self.assertRaises(PermissionError):

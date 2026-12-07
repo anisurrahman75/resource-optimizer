@@ -470,6 +470,12 @@ def source_identity(cell):
     listing = protocol.DATA/"processed"/cell/"source-inventory.tsv"
     if not listing.exists():
         raise ValueError(f"no source listing for {cell}: regenerate its funnel before opening the campaign")
+    with listing.open() as f:
+        tables = {r[1] for r in csv.reader(f, delimiter="\t") if len(r) == 5 and r[0] == cell
+                  and r[2].endswith(".parquet.gz")}
+    missing = {"collection_events", "instance_events", "instance_usage"} - tables
+    if missing:  # the campaign seals this listing once: it must already be the full public listing
+        raise ValueError(f"source listing for {cell} lacks {', '.join(sorted(missing))} shards")
     return dict(source_inventory=digest(listing), input_manifest=sha256(rows.getvalue().encode()).hexdigest())
 
 
@@ -606,8 +612,12 @@ def stage(kind, cell, retry=None):
             raise ValueError("open the campaign before evaluating d-h")
         if part_dir(cell).exists():
             raise FileExistsError(part_dir(cell))
-        STAGED.mkdir(exist_ok=True)
-        (STAGED/cell).mkdir(exist_ok=True)
+        if not STAGED.exists():
+            STAGED.mkdir()
+            fsync_dir(RESULTS)
+        if not (STAGED/cell).exists():
+            (STAGED/cell).mkdir()
+            fsync_dir(STAGED)
         for left in sorted((STAGED/cell).glob("attempt-*")):
             preserve_stage(left, cell, "abandoned: the stage process ended abruptly")
         entries = stage_log()
@@ -690,7 +700,9 @@ def derived_fit():
 
 
 def check_fit():
-    if read(FIT) != derived_fit():
+    # Compare canonical JSON text, not Python values: 1 == 1.0 would let a float grid index through.
+    canonical = lambda value: json.dumps(value, sort_keys=True)
+    if canonical(read(FIT)) != canonical(derived_fit()):
         raise ValueError("fit.json is not the reduction of the sealed b and c parts")
 
 
@@ -776,7 +788,7 @@ def finalize():
         raise ValueError("an evaluation part used a different fit")
     copies = sum((part_dir(c)/name).stat().st_size for c in FIT_CELLS + EVAL_CELLS for name in
                  ["diagnostics.json"] + (["ledger.ndjson", *meta[c]["journals"].values()] if c in EVAL_CELLS else []))
-    space_needed([(RESULTS, 1.1*copies, 0)], "finalize")  # its assembled copy of every diagnostics and journal
+    space_needed([(RESULTS, 1.1*copies, 1.1*copies)], "finalize")  # its assembled copy of every diagnostics and journal
     fit = read(FIT)
     profile = PROFILES["cpu"]
     with exclusive(), TemporaryDirectory(dir=RESULTS, prefix=".staged-final-") as tmp:

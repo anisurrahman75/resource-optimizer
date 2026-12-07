@@ -285,7 +285,9 @@ def encode_vectors(vectors, profile):
 
 
 def decode_vectors(rows, profile):
-    return [{p: (Fraction(int(n, 16), int(d, 16)), float(c)) for p, (n, d, c) in zip(profile.grid, row, strict=True)}
+    def exact(x):  # hexadecimal strings; plain JSON integers in contributions saved before the hex encoding
+        return x if type(x) is int else int(x, 16)
+    return [{p: (Fraction(exact(n), exact(d)), float(c)) for p, (n, d, c) in zip(profile.grid, row, strict=True)}
             for row in rows]
 
 
@@ -1004,12 +1006,17 @@ def move_into(source, target):
     except OSError as e:
         if e.errno != errno.EXDEV:
             raise
-        tmp = target.with_name(f".{target.name}.partial")
-        with source.open("rb") as f, tmp.open("wb") as out:
-            shutil.copyfileobj(f, out, 1 << 20)
-            out.flush()
-            os.fsync(out.fileno())
-        os.replace(tmp, target)
+        import tempfile
+        handle, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")  # unique per writer
+        try:
+            with source.open("rb") as f, os.fdopen(handle, "wb") as out:
+                shutil.copyfileobj(f, out, 1 << 20)
+                out.flush()
+                os.fsync(out.fileno())
+            os.replace(tmp, target)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
         source.unlink()
     directory = os.open(target.parent, os.O_RDONLY)
     try:
