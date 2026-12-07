@@ -209,14 +209,18 @@ def score_hindsight(rec, prevrec, profile, closed_score, matured_score):
 
 
 def replay(jobs, pilot=True, archive=None, issue_archive=None, manifest=None,
-           development=None, pdt=False, shorter=False, full_hours=False):
+           development=None, pdt=False, shorter=False, full_hours=False, cell="a"):
+    """pilot: train on one development cell's even IDs and score its odd IDs (cell a; b or c for the
+    pre-freeze transfer check). Otherwise the registered confirmation: fit b-c, score d-h."""
+    if pilot and cell not in ("a", "b", "c") or not pilot and cell != "a":
+        raise ValueError(f"replay does not take cell {cell}")
     if not pilot and not isinstance(jobs, Spool):
         raise ValueError("confirmation requires a verified export manifest")
     if not pilot:
         jobs.verify(manifest)
-    return _replay_cohort(jobs, [PROFILE], "a" if pilot else "bc", "a" if pilot else "defgh",
+    return _replay_cohort(jobs, [PROFILE], cell if pilot else "bc", cell if pilot else "defgh",
                          1 if pilot else None, archive, issue_archive, development,
-                         pdt, shorter, full_hours)[0]
+                         pdt, shorter, full_hours, split_cell=cell)[0]
 
 
 @dataclass
@@ -316,7 +320,7 @@ def reduce_fit(parts, profile):
 
 def _replay_cohort(jobs, profiles, fit_cells, evaluation_cells, parity, archive, issue_archive,
                   development, pdt, shorter, full_hours, compact=False, memory_jobs=None, fixed_score=None,
-                  stage=None, fit=None):
+                  stage=None, fit=None, split_cell="a"):
     """stage="fit-contribution" returns the fit cells' training contributions (for reduce_fit); fit=<reduce_fit
     output> skips training and replays the evaluation cells from that fit. Both need one cell-pooled profile."""
     joint = memory_jobs is not None
@@ -396,7 +400,7 @@ def _replay_cohort(jobs, profiles, fit_cells, evaluation_cells, parity, archive,
             p.prior_pool != "cell" for p in profiles) else fit_cells
         for cell in training_cells:
             counts[cell] = 0
-            include = (lambda i:i%2==0) if cell=="a" else None
+            include = (lambda i:i%2==0) if cell==split_cell else None
             def train(arms, runs, counts, xs):
                 histories = [lookback(job,0) for job in arms]
                 starts = [initial(job,time_at(1)) for job in arms]
@@ -478,14 +482,14 @@ def _replay_cohort(jobs, profiles, fit_cells, evaluation_cells, parity, archive,
         for run in runs:
             run.prev = {}
         for t in (2,3):
-            split_ids = (lambda i:i%2==parity) if compact and cell=="a" and parity is not None else None
+            split_ids = (lambda i:i%2==parity) if compact and cell==split_cell and parity is not None else None
             ids = identities(items(cell, metadata=True, include=split_ids),cell,time_at(t)) if t == 3 else {}
             for run in runs:
                 run.pool = average([r.vector for r in run.prev.values()]) if run.prev else None
                 run.today = {}
             # Feedback eligibility is determined solely by the measured week.
             include = runs[0].prev.__contains__ if t == 3 else (
-                lambda i: cell != "a" or parity is None or i%2 == parity)
+                lambda i: cell != split_cell or parity is None or i%2 == parity)
             def evaluate_one(i, arms, runs, archive, issue_archive, fixed_score):
                 histories = [lookback(job,t-1) for job in arms]
                 if joint and (not all(h.usable for h in histories) or
@@ -761,6 +765,8 @@ def _main(argv):
     p.add_argument("--tuning-log",type=Path,help="append one JSON line per configuration")
     p.add_argument("--split", choices=["even", "odd"], help="cell-a tuning evaluation IDs (default even)")
     p.add_argument("--phase",choices=["pilot","confirm"], default="pilot")
+    p.add_argument("--transfer", action="store_true",
+                   help="pre-freeze transfer check: replay one development cell (b or c) like the cell-a pilot")
     p.add_argument("--stage", choices=["fit-cell", "evaluate-cell"],
                    help="staged CPU confirmation (cpu_protocol.py): score one audited cell")
     p.add_argument("--fit", type=Path, help="reduced b-c fit for --stage evaluate-cell")
@@ -787,6 +793,9 @@ def _main(argv):
             p.error("pair local snapshots with snapshots or fixture shards with fixture shards")
     if a.draws < 1:
         p.error("--draws must be positive")
+    if a.transfer and (a.phase != "pilot" or a.configs or a.stage or a.manifest or not a.local_extraction
+                       or len(a.local_extraction) != 1):
+        p.error("--transfer replays exactly one audited development snapshot in the pilot phase")
     synthetic = bool(a.synthetic or a.synthetic_large is not None or a.fixture_input)
     if a.synthetic_large is not None and a.synthetic_large < 16:
         p.error("large fixture requires at least 16 collections")
@@ -829,7 +838,7 @@ def _main(argv):
         if snapshot.get("resource","cpu")!=PROFILE.name:
             p.error(f"extraction {directory} replays {snapshot.get('resource','cpu')}, not {PROFILE.name}; "
                     "set ONE_REPORT_RESOURCE to match")
-        allowed_cells = ("abc" if a.configs else "a") if a.phase=="pilot" else "bcdefgh"
+        allowed_cells = ("abc" if a.configs else "bc" if a.transfer else "a") if a.phase=="pilot" else "bcdefgh"
         if cell in local_cells or cell not in set(allowed_cells):
             p.error(f"unexpected or repeated local cell {cell}")
         if snapshot["status"]!="complete" and not a.input_smoke:
@@ -953,11 +962,12 @@ def _main(argv):
                       audit_by_week=input_audit[stage_cell], freeze_sha256=freeze_sha256))
             return
         development={}
-        label = "SYNTHETIC — not evidence" if synthetic else f"Observed {a.phase} cohort"
+        cohort = "transfer" if a.transfer else a.phase   # ledger and journal label only
+        label = "SYNTHETIC — not evidence" if synthetic else f"Observed {cohort} cohort"
         with closing(jobs.db), open_journals(a.out) as (issues,closes), (scratch/"ledger.ndjson").open("w") as ledger:
             journals = dict(issues=Path(issues.name).name,closes=Path(closes.name).name)
             def prepare_close(t, cell, ident, rec):
-                return ledger_entry(cell, ident, rec, synthetic, a.phase)
+                return ledger_entry(cell, ident, rec, synthetic, cohort)
             def persist_close(entry):
                 key = dict(resource=PROFILE.name,unit=PROFILE.unit,cell=entry["cell"],id=entry["id"],issue=entry["issue"],label=label)
                 print(json.dumps(dict(**key,action="close",disposition="closed" if entry["scores"] else "attrition",
@@ -978,7 +988,8 @@ def _main(argv):
                                                         development, False, False, False, fit=fit)[0]
                 else:
                     pooled, rec, cover = replay(jobs, a.phase=="pilot", archive, persist_issue,
-                                                manifest,development,a.pdt,a.shorter,a.full_hours)
+                                                manifest,development,a.pdt,a.shorter,a.full_hours,
+                                                cell=next(iter(local_cells)) if a.transfer else "a")
             finally:
                 if development:
                     writejson(a.out/"development.json",dict(resource=PROFILE.name,unit=PROFILE.unit,cells=development))
