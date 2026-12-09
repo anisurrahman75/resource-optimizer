@@ -15,3 +15,24 @@ Find surveys, prior work and historical proposals in the [research index](resear
 ## Machine limits
 
 Before any heavy work (replays, DuckDB builds, downloads, copies, starting jobs) run `.agents/check-limits.sh`. Start only if it exits 0, and only if the work will keep the machine within its limits while it runs. The limits and the machine spec live in `.agents/hosts/<hostname -s>.env`, and their meaning in [machine limits](.agents/machine.md). Never edit a limit without the user's say-so. If a check fails, free space or memory or ask the user. Do not work around the check.
+
+## Review guidelines
+
+Get every step reviewed by Codex before it runs. See [reviews](.agents/review.md) for the model and the procedure. Reviews are read-only and cite `file:line`. When there is nothing to report, say "no findings".
+
+Treat these as P0:
+- Anything that reads, tunes on or reports sealed cells d–h before the freeze, or that runs the freeze without the user.
+- A change to experiment code that a pinned job's checkpoint depends on, or a promotion that bypasses `.state/jobs/promote.sh`.
+- Edits to the protected extraction and provenance code: `usage_provenance.py`, `fetch_usage.sh`, `verify_provenance`, `fetch.sh`, `droplist.sh`, `sql/duckdb/*`, `protocol.py`, `local_rows.py`, `spool.py`, `trace.py`, `resources.py`.
+- Deleting data before its replacement, receipt or archive is verified.
+- Work that can break the [machine limits](.agents/machine.md) or that skips `.agents/check-limits.sh`.
+- Results without their input checksum, parameters and code revision, or claims and citations that cannot be traced to a source.
+
+Treat these as P1:
+- A step that is not restart-proof: not idempotent, written non-atomically, or taking partial output as complete.
+- Wrong exit codes: a refused check that exits 0, or a failure that should stop with exit 3 but retries forever.
+- Swallowed errors (`|| true`, unchecked pipelines) and silent fallbacks.
+- A new gate or check without a test, or a full run without a small real-data rehearsal first.
+- Credentials, addresses, emails or other personal details in tracked files.
+- Commits without `git commit -s`, or with AI-attribution lines.
+
