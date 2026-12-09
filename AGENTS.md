@@ -18,7 +18,7 @@ Before any heavy work (replays, DuckDB builds, downloads, copies, starting jobs)
 
 ## Review guidelines
 
-Get every step reviewed by Codex before it runs. See [reviews](.agents/review.md) for the model and the procedure. Reviews are read-only and cite `file:line`. When there is nothing to report, say "no findings".
+Discuss algorithm design and large changes with Codex before building them, and get every step reviewed by Codex before it runs. Use GPT-6.2-Sol at medium effort and always the same Codex session. See [working with Codex](.agents/codex.md). Reviews are read-only and cite `file:line`. When there is nothing to report, say "no findings".
 
 Treat these as P0:
 - Anything that reads, tunes on or reports sealed cells d–h before the freeze, or that runs the freeze without the user.
