@@ -47,6 +47,14 @@ Detailed working notes, including every configuration tried, are in `.state/TODO
   replay with E-class started at 20:08 UTC as an acceptance check against the analysis reference
   (`.state/analysis/apfamily/acceptcheck.py`).
 
+- **Cell-a acceptance passed** (replay `results/cpu/dev-eclass-a3`, finished 2026-12-10 01:10 UTC; checks in
+  `results/cpu/dev-eclass-a3-acceptance/`). The replay's E-class decisions match the analysis reference for all 2,402
+  reference jobs at t=3, with no mismatches. The replay also scores 69 jobs outside the reference cohort. The amended
+  evaluation reproduces the exploratory result: E-class vs Autopilot-style reduction −0.07% (95% interval
+  [−1.27, +0.88]). The 10% point criterion is unmet. Harm upper bounds: frequency 0.0011 (limit 0.01), changes
+  0.0062 (limit 1), volume +0.0000016 (limit 0, so it fails). Reserved CPU-unit-hours 57,842 vs 57,800, shortfall
+  volume 61.1 vs 66.1. On cell a the locked rule is practically Autopilot-style.
+
 ## Protocol tooling before the freeze (2026-12-05)
 
 - The amended evaluator (`amended_eval.py`) selects the matured day-28 cohort and requires every requested cell.
@@ -60,7 +68,6 @@ Detailed working notes, including every configuration tried, are in `.state/TODO
 
 ## To be appended before the freeze
 
-- The cell-a acceptance result for E-class.
 - The b–c transfer results for the locked rule, and any revision they prompt.
 - The regenerated d–h planning funnels.
 - The formal cell-a pilot.
