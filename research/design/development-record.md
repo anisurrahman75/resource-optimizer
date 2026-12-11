@@ -55,6 +55,36 @@ Detailed working notes, including every configuration tried, are in `.state/TODO
   0.0062 (limit 1), volume +0.0000016 (limit 0, so it fails). Reserved CPU-unit-hours 57,842 vs 57,800, shortfall
   volume 61.1 vs 66.1. On cell a the locked rule is practically Autopilot-style.
 
+- **Where the hindsight headroom goes** (2026-12-11; plan and review with Codex; scripts and outputs in
+  `.state/analysis/gapdecomp/`, inputs and outputs listed in `MANIFEST.sha256`, SHA-256 1abd56c1…). The same 2,402
+  day-28 jobs, pooled point budgets (hits +1 pt of observed instance-hours, volume 1.10× Autopilot-style), savings
+  against Autopilot-style's total reservation. Each hindsight figure is a feasible allocation followed by the
+  Lagrangian upper bound on what any allocation from that menu can reach.
+
+  | Arm | Saving |
+  |---|---|
+  | Hindsight, shared levels plus the saved per-instance options | 13.70% (bound 13.89%) |
+  | Hindsight, shared levels only | 11.21% (bound 11.49%) |
+  | Hindsight, the locked rule's five choices | 6.65% (bound 6.67%) |
+  | Locked rule E-class, chosen at issue time | −0.07% (hits +0.04 pt, volume 0.92×) |
+
+  These reproduce the earlier 11.5% and 13.8% within their bounds. Of the 13.77-point gap, 2.48 points come from
+  adding the per-instance options, 4.57 from narrowing the shared menu to five choices, and 6.72 from choosing
+  before the week with this rule. The last figure is the gap for the locked rule, not for every possible learner.
+  - **Main reading:** even with hindsight, the five-choice menu cannot reach the 10% target on cell a.
+  - **Concentration:** the 20 largest contributors carry 1.31, 3.07 and 4.02 of those points. One job
+    (198698799717, its own family) gives 1.38 of the menu step. Re-solving both menus without it gives shared
+    10.19% and five-choice 6.50% (bounds 10.21% and 6.52%), so the menu step becomes 3.69 points.
+    Family-grouped bootstrap with choices held fixed, 95%: [1.36, 3.74], [2.02, 8.19] and [5.49, 8.22] points.
+  - **Carrying last week's choice forward:** each job's best week-2 choice (solved on the 2,771 jobs known at
+    day 21) was applied unchanged in week 3. Week-2 inputs are close-time: all 2,771 exported close-time records
+    equal their matured records. Shared menu: 4.72% saving, but hits +3.10 pt and volume 1.87×. Five-choice menu:
+    4.75%, +1.99 pt and 1.35×. Both break the budgets. Shifting every carried choice up by a fixed number of
+    margin steps, a sensitivity chosen on day-28 outcomes, first fits the budgets at +14 steps, at −6.24%
+    (volume decides). The tested carry rules are not a route to 10% on cell a.
+  - Hourly hindsight was not computed; the exported histograms support it if the paper makes a claim about how
+    often requests should change.
+
 ## Protocol tooling before the freeze (2026-12-05)
 
 - The amended evaluator (`amended_eval.py`) selects the matured day-28 cohort and requires every requested cell.
