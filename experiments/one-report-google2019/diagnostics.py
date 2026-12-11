@@ -3,6 +3,7 @@ from collections import Counter
 import json
 from pathlib import Path
 import pickle
+from types import SimpleNamespace
 
 from resources import PROFILE
 from policies import Forecast, GRID, ZONES
@@ -34,6 +35,10 @@ def outside_closes(job):
 
 
 def inspect_job(job, development, zone, shorter, full_hours):
+    # Object lifetimes (Codex, .state/codex/b-chain-replan.out, 2026-12-11): the closed week, its forecast and the
+    # matured week are never held together, and nothing is carried into the next iteration. Each object is reduced
+    # to the scalars the record needs and released before the next is built. Same values and arithmetic as before:
+    # matured_outcome reads only the closed week's start, and the issue block needs only this week and `closed`.
     issues = {}
     weeks = []
     closed = paired = dev_closed = False
@@ -41,35 +46,52 @@ def inspect_job(job, development, zone, shorter, full_hours):
         w = week(job, t, shorter=shorter)
         hours = len(frequency_hours(w)) if full_hours else len(w.peaks)
         feedback_eligible = w.covered and hours > 0
-        primary = matured_outcome(job,w,shorter) if t >= 2 and not development else w
-        primary_hours = len(frequency_hours(primary)) if full_hours else len(primary.peaks)
+        if t == 2 and t in issues:
+            closed = issues[t]["eligible"] and feedback_eligible
+        closed_fields = dict(running_us=w.running_us, observed_us=w.observed_us, instance_hours=len(w.peaks),
+                             frequency_hours=hours)
+        audit = dict(w.audit)
+        issue = t+1
+        if issue in ((1,) if development else (2, 3)):
+            cutoff = time_at(issue)
+            eligible = w.usable and (closed if issue == 3 else initial(job, cutoff) is not None)
+            distinct = 0
+            if eligible:
+                forecast = Forecast(w, cutoff, zone)
+                distinct = len({forecast.schedule(p) for p in GRID})
+                del forecast
+            next_issue = dict(eligible=eligible, distinct=distinct, vertical_scaling=scaling(job, cutoff))
+        else:
+            next_issue = None
+        if t >= 2 and not development:
+            start = SimpleNamespace(start=w.start)
+            del w
+            primary = matured_outcome(job, start, shorter)
+            primary_hours = len(frequency_hours(primary)) if full_hours else len(primary.peaks)
+        else:
+            primary, primary_hours = w, hours
+            del w
         evaluable = primary.covered and primary_hours > 0
+        outcome_observed_us = primary.observed_us
+        exposure = sum(float(x)*d for _,_,x,d in primary.pieces)
+        del primary
         disposition = "lookback"
         if t in issues:
             eligible = issues[t]["eligible"]
             disposition = "closed" if eligible and evaluable else "lost" if eligible else "abstained"
             if t == 1:
                 dev_closed = eligible and evaluable
-            elif t == 2:
-                closed = eligible and feedback_eligible
-            else:
+            elif t == 3:
                 paired = eligible and evaluable
-        weeks.append(dict(running_us=w.running_us, observed_us=w.observed_us,
-                          instance_hours=len(w.peaks), frequency_hours=hours,
-                          outcome_observed_us=primary.observed_us,
-                          excluded_at_close_us=primary.observed_us-w.observed_us,
-                          **{f'{PROFILE.exposure_metric}_hours':sum(float(x)*d for _,_,x,d in primary.pieces)},
-                          disposition=disposition, audit=dict(w.audit)))
-        issue = t+1
-        if issue not in ((1,) if development else (2, 3)):
-            continue
-        cutoff = time_at(issue)
-        eligible = w.usable and (closed if issue == 3 else initial(job, cutoff) is not None)
-        distinct = 0
-        if eligible:
-            forecast = Forecast(w, cutoff, zone)
-            distinct = len({forecast.schedule(p) for p in GRID})
-        issues[issue] = dict(eligible=eligible, distinct=distinct, vertical_scaling=scaling(job, cutoff))
+        weeks.append(dict(running_us=closed_fields["running_us"], observed_us=closed_fields["observed_us"],
+                          instance_hours=closed_fields["instance_hours"],
+                          frequency_hours=closed_fields["frequency_hours"],
+                          outcome_observed_us=outcome_observed_us,
+                          excluded_at_close_us=outcome_observed_us-closed_fields["observed_us"],
+                          **{f'{PROFILE.exposure_metric}_hours':exposure},
+                          disposition=disposition, audit=audit))
+        if next_issue is not None:
+            issues[issue] = next_issue
     return dict(development=development, development_closed=dev_closed, closed=closed,
                 update=issues.get(3, {}).get("eligible", False), paired=paired,
                 outside_closes=outside_closes(job), weeks=weeks, issues=issues)

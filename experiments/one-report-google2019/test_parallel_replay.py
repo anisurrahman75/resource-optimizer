@@ -390,6 +390,29 @@ class DiagnosticsTests(unittest.TestCase):
                         self.assertEqual((tmp/"spilled.json").read_bytes(), (tmp/"memory.json").read_bytes())
                         self.assertEqual(dict(spilled["a"]["jobs"]), memory["a"]["jobs"])
 
+    def test_lower_memory_inspection_matches_the_reference(self):
+        # 2026-12-11 object-lifetime change: same records, same key order, for every flag combination.
+        from diagnostics import inspect_job
+        from testsupport.diagnostics_reference import reference_inspect_job
+        from policies import ZONES
+        with TemporaryDirectory() as tmp:
+            for seed in (17, 3, 29):
+                jobs = Spool(Path(tmp)/f"rows{seed}.db", iter(fixture(seed)))
+                with closing(jobs.db):
+                    checked = closed = 0
+                    for (_, i), job in jobs.items_for("a"):
+                        for development in (False, True):
+                            for shorter in (False, True):
+                                for full_hours in (False, True):
+                                    args = (job, development, ZONES["a"], shorter, full_hours)
+                                    new, old = inspect_job(*args), reference_inspect_job(*args)
+                                    self.assertEqual(json.dumps(new, default=str), json.dumps(old, default=str),
+                                                     (seed, i, development, shorter, full_hours))
+                                    checked += 1
+                                    closed += new["closed"] or new["development_closed"]
+                    self.assertGreater(checked, 8)
+                    self.assertGreater(closed, 0)
+
     def test_parallel_inspection_matches_serial(self):
         from diagnostics import diagnostics
         with TemporaryDirectory() as tmp:
