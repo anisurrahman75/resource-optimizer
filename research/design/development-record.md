@@ -85,6 +85,28 @@ Detailed working notes, including every configuration tried, are in `.state/TODO
   - Hourly hindsight was not computed; the exported histograms support it if the paper makes a claim about how
     often requests should change.
 
+## Cell b transfer, CPU (2026-12-12)
+
+The locked E-class rule ran on cell b once, unchanged, through the published extraction audit
+(`results/cpu/extraction-audit-b`), the transfer replay (`results/cpu/dev-transfer-b`) and the amended evaluator
+(`amended-b`, exit 0). This result is recorded before any tuning that uses cell b.
+
+| Cell b, 1,515 matured jobs at day 28 | Value |
+|---|---|
+| E-class vs Autopilot-style, reservation reduction | +0.40%, 95% interval +0.19% to +0.69% |
+| Shortfall frequency difference (upper bound, limit 1 pt) | +0.10 pt (+0.17 pt) |
+| Excess volume vs 1.10 × Autopilot-style (upper bound, limit 0) | below the limit (upper bound negative) |
+| Extra resizes per job (upper bound, limit 1) | 0.0007 (0.0066) |
+| Harm gates | passed |
+| Primary criterion (at least 10%) | not met |
+| Leave the largest job out | +0.47% |
+| E vs the original requests (descriptive) | 39.6% less reservation, 95% interval 32.5% to 48.9% |
+| E vs VPA-style (descriptive) | −16.8%, 95% interval −24.8% to −9.9% |
+
+The rule transferred as cell a predicted: harm-safe and indistinguishable in practice from Autopilot-style (cell a:
+−0.07%, interval −1.29% to +0.84%), far below the 10% target. Against the original requests it saves much more on
+cell b than on cell a (about 22%).
+
 ## Protocol tooling before the freeze (2026-12-05)
 
 - The amended evaluator (`amended_eval.py`) selects the matured day-28 cohort and requires every requested cell.
@@ -98,7 +120,7 @@ Detailed working notes, including every configuration tried, are in `.state/TODO
 
 ## To be appended before the freeze
 
-- The b–c transfer results for the locked rule, and any revision they prompt.
+- The cell-c transfer result for the locked rule, and any revision the b–c results prompt (see [the final round](beating-autopilot-plan.md)).
 - The regenerated d–h planning funnels.
 - The formal cell-a pilot.
 - Any further change to the rule, the comparators, the test order or the evaluator.
