@@ -16,6 +16,8 @@ Find surveys, prior work and historical proposals in the [research index](resear
 
 Before any heavy work (replays, DuckDB builds, downloads, copies, starting jobs) run `.agents/check-limits.sh`. Start only if it exits 0, and only if the work will keep the machine within its limits while it runs. The limits and the machine spec live in `.agents/hosts/<hostname -s>.env`, and their meaning in [machine limits](.agents/machine.md). Never edit a limit without the user's say-so. If a check fails, free space or memory or ask the user. Do not work around the check.
 
+Keep storage lean, without waiting to be asked. Delete or compress data as soon as nothing still needs it. This includes checkpoints and interrupted copies of accepted runs, superseded outputs, test leftovers, rebuildable caches whose consumers are done, and cold results (compress with `.state/compress-cold.sh`). Before deleting, check that no job, script, document or later protocol stage still reads the data, and that it can be restored if needed. Log each deletion in `.state/deletions.log` with its size and reason. Ask Codex before removing anything a later stage might need. See [keeping storage lean](.agents/machine.md#keeping-storage-lean).
+
 ## Working with Codex
 
 Codex is this project's research partner. Decide research questions together with Codex before acting on them:
@@ -33,7 +35,7 @@ Use GPT-6.2-Sol at medium effort, and always continue the same Codex session. Ve
 - Never read, tune on or report sealed cells d–h before the freeze. Never run the freeze without the user.
 - Never change experiment code that a pinned job's checkpoint depends on. Promote only through `.state/jobs/promote.sh`.
 - Never edit the protected extraction and provenance code: `usage_provenance.py`, `fetch_usage.sh`, `verify_provenance`, `fetch.sh`, `droplist.sh`, `sql/duckdb/*`, `protocol.py`, `local_rows.py`, `spool.py`, `trace.py`, `resources.py`.
-- Never delete data before its replacement, receipt or archive is verified.
+- Never delete data that is still needed before its replacement, receipt or archive is verified. Delete unneeded data promptly (see Machine limits).
 - Record every result with its input checksum, parameters and code revision. Never state a claim or citation that cannot be traced to a source.
 - Make every long step restart-proof: idempotent, written atomically, and never taking partial output as complete. A refused check exits 3 and does not retry.
 - Rehearse on a small slice of real data before any full run.
