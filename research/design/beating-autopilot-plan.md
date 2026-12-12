@@ -1,6 +1,6 @@
 # Beating Autopilot-style: the final round before the freeze
 
-**Status.** Draft, 2026-12-12. Written after the maintainer asked for a design and to-do list to beat the rival recommenders "at any cost". It builds on Codex's tuning-round answer (`.state/codex/tuning-round.out`) and widens it to the larger levers in [tuning-before-the-freeze §4a](tuning-plan.md#4a-method-changes-that-can-save-more). It needs Codex's review before any run.
+**Status.** Draft, 2026-12-12. Written after the maintainer asked for a design and to-do list to beat the rival recommenders "at any cost". It builds on Codex's tuning-round answer (`.state/codex/tuning-round.out`) and widens it to the larger levers in [tuning-before-the-freeze §4a](tuning-plan.md#4a-method-changes-that-can-save-more). Reviewed by Codex the same day (`.state/codex/beat-ap-design.out`); its changes are folded in below.
 
 ## Where we stand
 
@@ -31,7 +31,7 @@ More tuning of the same knobs cannot clear 10%. We need choices with a higher ce
 
 ## The approach: ceiling first, then prediction
 
-Every lever has a **hindsight ceiling**: the saving with perfect knowledge of the outcome week, inside the pooled budgets (Σ(H−H_AP) ≤ 0.01ΣN, ΣV ≤ 1.10ΣV_AP). The solver in `.state/analysis/gapdecomp/pooled_refined.py` computes this ceiling for any choice set, with a dual upper bound. A lever whose ceiling is below about 12% cannot reach 10% once prediction error is added, so it is dropped before any predictor is built.
+Every lever has a **hindsight ceiling**: the saving with perfect knowledge of the outcome week, inside the pooled budgets (Σ(H−H_AP) ≤ 0.01ΣN, ΣV ≤ 1.10ΣV_AP). The solver in `.state/analysis/gapdecomp/pooled_refined.py` computes this ceiling for any choice set, with a dual upper bound. The scan adds the third registered budget the solver currently leaves out: at most one extra resize per job-week on average. It reports both the best feasible saving and the dual upper bound. A choice set whose upper bound is below 10% is ruled out on cell a under these budgets. 12% is the cut-off for spending tuning effort; if the feasible result and the bound straddle it, the solve is tightened before deciding.
 
 ### Phase 0: ceiling scan on cell a
 
@@ -41,13 +41,15 @@ This uses the verified cell-a export (`.state/analysis/gapdecomp/export`, 1.2 Gi
 |---|---|---|
 | S0, current | one of five flat levels | 6.67% (known) |
 | S1, wider flat menu | one flat level from a grid of quantiles (p80–p99) × margins (0.90–1.25) | to measure |
-| S2, daily profile | a level per hour of day (K = 2, 4, 24 blocks), from the same quantile family | to measure |
+| S2, selective profile | a flat level by default; a 2- or 4-block daily profile only where its saving justifies the extra resizes (the pooled resize budget decides) | to measure |
 | S3, per-instance | the shared level, or each instance's own level | 13.8% (known) |
-| S1 × S2 | wider menu with a daily profile | to measure |
+| S1 × S2 | wider menu with the selective profile | to measure |
+
+Hourly (24-block) profiles are deferred until the selective profile shows headroom.
 
 Output: the ceiling and the dual bound per choice set, plus how much of each ceiling sits in the top 20 jobs (concentration hurts generalization). Choice sets whose ceiling is at least 12% go to phase 1.
 
-The profile sets must be scored with the replay's own hourly accounting (reservation, hits and volume per instance-hour, one change per changed block). The scan checks itself by reproducing the known 6.67% and 11.5% figures before reporting anything new.
+Profiles are scored exactly as the replay would. Each profile expands to 168 rounded hourly levels from the ledger's actual issued start. Every unequal adjacent level counts as a resize, including the opening change and day boundaries. Hits count once per observed instance-hour, and volume integrates excess over the observed durations. The verifier gains a resize-count parity check against the replay. Before reporting anything new, the scan must reproduce 6.65% feasible / 6.67% bound for the five choices and 11.21% / 11.49% for shared flat levels.
 
 ### Phase 1: predictors, chosen on cell a
 
@@ -56,8 +58,8 @@ Each predictor makes its choice from information available at issue time only. C
 | Variant | Idea | Why it may work |
 |---|---|---|
 | E1 (Codex) | wider flat menu plus a margin set by how stable and complete the job's history is, optionally the vertical-scaling setting | simple; uses the one metadata field the replay already records at issue time |
-| E2 | learned quantile forecaster: gradient-boosted quantile regression predicts the outcome week's level from history quantiles, trend, burstiness, completeness, instance count, job age, priority, scheduling class and vertical scaling; the level is calibrated to the budgets | a model can combine weak signals that single rules miss; Autopilot's paper also describes an ML recommender beside its moving-window ones (check its reported comparison before citing it) |
-| E3 | daily profile: E1 or E2 applied per hour-of-day block | only if S2's ceiling clears 12%; off-peak hours are where flat levels waste the most |
+| E2 | learned quantile forecaster, tried only if E1 leaves a meaningful gap to a feasible ceiling: shallow trees on history features first (quantiles, trend, burstiness, completeness, replica count, job age, all as known at issue time), then vertical scaling added as a single comparison. Priority and scheduling class are not in the replay projection and would need a timestamped source join. Families stay together; fitting and calibration happen inside training folds; checked forward in time and on a and b separately | a model can combine weak signals that single rules miss; Autopilot's paper also describes an ML recommender beside its moving-window ones (check its reported comparison before citing it) |
+| E3 | selective daily profile on a flat fallback | only if S2's ceiling clears 12%; off-peak hours are where flat levels waste the most. Promoting a profile to the primary rule needs a dated pre-freeze amendment (the active amendment specifies one shared weekly level) that fixes the clock, the cold-start policy and how the freshness controls use the same menu. Autopilot-style stays flat, and a same-menu control is reported so readers can see what the richer schedule adds |
 
 The issue-time metadata comes from cell a's reader (kept through the freeze) and is joined to the export by (cell, id, issue). No outcome-week field may enter a feature. A leakage test re-derives every feature from data before the issue time and fails on any mismatch.
 
@@ -80,9 +82,9 @@ Lock the chosen rule (configuration and code digest) in the development record *
 
 Otherwise E-class stays. The paper then reports the transfer results, the failed tuning check and the hindsight gap. There is no second round on cell c.
 
-### Memory track (ceilings only)
+### Memory track (deferred)
 
-Codex advised leaving memory tuning out of this round. Memory may still have more headroom than CPU, because requests often far exceed use. So phase 0 also measures memory's hindsight ceiling on cell a (peak, and peak without page cache), where the extension's paired data allows it. No memory predictor is built until the CPU round is decided.
+Memory may have more headroom than CPU, because requests often far exceed use. The verified export holds CPU only, so memory ceilings wait until paired memory data are available. No memory predictor is built until the CPU round is decided.
 
 ## Cost and machine use
 
