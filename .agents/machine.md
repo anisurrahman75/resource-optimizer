@@ -40,6 +40,24 @@ Instructions alone do not enforce limits, so four layers back them up:
 3. systemd caps memory while jobs run.
 4. `research-guard` stops jobs when `/data` drops below `DATA_EMERGENCY_FREE_GB`.
 
+## Keeping storage lean
+
+Free space as soon as data stops being needed. Don't wait for a disk gate to refuse.
+
+- **Delete once a run is accepted:** its checkpoint (`.state/checkpoints/NAME.db`), interrupted or crashed
+  copies of its output, and test or rehearsal leftovers.
+- **Compress cold results** that tools no longer read routinely, such as journals and diagnostics. Use
+  `.state/compress-cold.sh FILE...`. It records the original SHA-256 in `.state/cold-files.sha256`, verifies the
+  `.zst` before removing the original, and `zstd -d FILE.zst` restores it exactly. Run results compress about 80:1.
+- **Retire rebuildable caches** once their consumers are done. A cell's SQLite reader spool, for example, can be
+  rebuilt from its audited snapshot.
+- **Rotate a cell's heavy inputs out before the next cell needs the space.** Its usage download and snapshot can
+  be downloaded again from the public bucket and re-verified against the recorded provenance. Before rotating,
+  confirm with the protocol and with Codex which later stage needs them, and plan the restore.
+- **Work on one cell at a time.** Download only the usage a cell's candidates need.
+- **Log every deletion and compression** in `.state/deletions.log` with its size and reason. Before deleting,
+  check that no job, script or document still reads the path.
+
 ## A new machine
 
 Copy `hosts/example.env` to `hosts/$(hostname -s).env` and fill it in from real measurements. The
