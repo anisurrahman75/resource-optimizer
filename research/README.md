@@ -1,6 +1,6 @@
 # Research index
 
-Start with the [paper algorithm plan](design/paper-algorithm-plan.md) (the agreed method), the [paper objective](../paper/draft.md), the [forecaster and data alignment](design/weekly-prediction-algorithm.md), and the [next executable task](../memory/status.md). The [roadmap](roadmap.md) puts that task in context.
+Start with the [paper algorithm plan](design/paper-algorithm-plan.md) (the agreed method), the [paper objective](../paper/draft.md), the [forecaster and data alignment](design/weekly-prediction-algorithm.md), and the [next executable task](../memory/status.md). The [roadmap](roadmap.md) puts that task in context, and the [publication roadmap](design/publication-roadmap.md) sets the milestones, freeze checklist and venues to submission.
 
 The [publication plan](publication-plan.md) lists target venues, deadlines and the recommended submission path.
 

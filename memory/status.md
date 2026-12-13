@@ -15,7 +15,10 @@ E-class stays locked.
 2. Regenerate the d–h planning funnels (events only), one cell at a time within the disk limits.
 3. Restore cell a's usage (`.state/jobs/restore-a-usage.env`, about 17 h; see `.state/rotated/a-usage.md`), then run
    the formal cell-a pilot.
-4. Hold the freeze review with the maintainer, then the staged d–h confirmation and the manuscript. Memory is
-   deferred to a separate study after the CPU freeze.
+4. Run the freeze (delegated to the agent on 2026-12-13) after Codex's freeze review, following the checklist in
+   the [publication roadmap](../research/design/publication-roadmap.md). Then the staged d–h confirmation and the
+   manuscript. The paper is CPU-only. Memory is a separately registered follow-up study.
+5. In parallel: reframe the title, abstract and scope as CPU-only, and draft the method and development figures.
+   Target: arXiv, then ACM Middleware 2027 (Summer cycle, paper due 2027-06-04).
 
 The [CODEF result](../experiments/codef-cpu/results/codef-19005332/result.md) is a short worker-CPU baseline. The routing experiment is a network fixture. The [VM survey](../research/surveys/vm-and-server-datasets/review.md) preserves a possible Materna transfer experiment.

@@ -43,3 +43,14 @@ predictor failed the harm bounds in every cell and stage. The pre-declared stopp
 cell c stays its transfer check; the 10% confirmatory target is unchanged. The paper reports the saving against the
 original requests, the near-zero difference from Autopilot-style, and the hindsight ceilings as opportunities. Memory
 tuning is deferred to a separate study after the CPU freeze. Evidence: [development record](../research/design/development-record.md#final-cpu-tuning-round-on-cells-a-and-b-2026-12-12-to-2026-12-13).
+
+## Autonomy, CPU-only scope and publication route (2026-12-13)
+
+The maintainer made the research autonomous, including the freeze, the manuscript and publication. Codex reviews
+critical moments when it has quota. Agreed with Codex: no further tuning round before the freeze (E1's stopping rule
+stands). The paper is CPU-only, and memory becomes a separately registered follow-up with d–h memory outcomes sealed
+until it freezes. The story leads with the saving of a weekly update over the original requests, then the small gain
+over weekly Autopilot-style; the 10% test against Autopilot-style stays primary. Route: an arXiv cs.DC preprint, then
+ACM Middleware 2027 (Experimentation and Deployment, Summer cycle), with SoCC 2027 as the fallback. The freeze envelope
+is committed on a separate evidence branch, so the confirmation runs at the frozen code commit. Evidence and dates:
+[publication roadmap](../research/design/publication-roadmap.md).

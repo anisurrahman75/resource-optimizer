@@ -28,11 +28,15 @@ Codex is this project's research partner. Decide research questions together wit
 - how the paper frames its claims;
 - any large change.
 
-Use GPT-6.2-Sol at medium effort, and always continue the same Codex session. Verify Codex's claims against the data before accepting them. Bring the user only the decisions that are theirs. See [working with Codex](.agents/codex.md).
+Use GPT-6.2-Sol at medium effort, and always continue the same Codex session. Verify Codex's claims against the data before accepting them.
+
+The research is autonomous (maintainer, 2026-12-13): the agent owns finishing the R&D, the freeze, the manuscript and the publication roadmap. Ask Codex to review at critical moments when it has quota: the freeze, unsealing d–h, the paper's claims, the venue and large risky changes. Bring the maintainer only what needs them: machine limits, spending, author details and the submission under their name. See [working with Codex](.agents/codex.md).
 
 ## Hard rules
 
-- Never read, tune on or report sealed cells d–h before the freeze. Never run the freeze without the user.
+- Never read, tune on or report sealed cells d–h before the freeze. The maintainer delegated the freeze to the agent
+  on 2026-12-13. Run it only after a freeze review (by Codex when it has quota), with the frozen configuration
+  committed with its digest before any d–h result is read. Run the confirmation once.
 - Never change experiment code that a pinned job's checkpoint depends on. Promote only through `.state/jobs/promote.sh`.
 - Never edit the protected extraction and provenance code: `usage_provenance.py`, `fetch_usage.sh`, `verify_provenance`, `fetch.sh`, `droplist.sh`, `sql/duckdb/*`, `protocol.py`, `local_rows.py`, `spool.py`, `trace.py`, `resources.py`.
 - Never delete data that is still needed before its replacement, receipt or archive is verified. Delete unneeded data promptly (see Machine limits).
