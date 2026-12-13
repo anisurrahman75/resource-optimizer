@@ -1,6 +1,6 @@
 # Beating Autopilot-style: the final round before the freeze
 
-**Status.** Draft, 2026-12-12. Written after the maintainer asked for a design and to-do list to beat the rival recommenders "at any cost". It builds on Codex's tuning-round answer (`.state/codex/tuning-round.out`) and widens it to the larger levers in [tuning-before-the-freeze §4a](tuning-plan.md#4a-method-changes-that-can-save-more). Reviewed by Codex the same day (`.state/codex/beat-ap-design.out`); its changes are folded in below.
+**Status.** Closed 2026-12-13: no candidate cleared the bar and the locked E-class rule stays (see the [development record](development-record.md#final-cpu-tuning-round-on-cells-a-and-b-2026-12-12-to-2026-12-13)). Drafted 2026-12-12. Written after the maintainer asked for a design and to-do list to beat the rival recommenders "at any cost". It builds on Codex's tuning-round answer (`.state/codex/tuning-round.out`) and widens it to the larger levers in [tuning-before-the-freeze §4a](tuning-plan.md#4a-method-changes-that-can-save-more). Reviewed by Codex the same day (`.state/codex/beat-ap-design.out`); its changes are folded in below.
 
 ## Where we stand
 

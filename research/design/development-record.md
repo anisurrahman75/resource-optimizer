@@ -107,6 +107,37 @@ The rule transferred as cell a predicted: harm-safe and indistinguishable in pra
 −0.07%, interval −1.29% to +0.84%), far below the 10% target. Against the original requests it saves much more on
 cell b than on cell a (about 22%).
 
+## Final CPU tuning round on cells a and b (2026-12-12 to 2026-12-13)
+
+Following [the final-round plan](beating-autopilot-plan.md), reviewed by Codex at each step. Analysis files are in
+`.state/analysis/gapdecomp/ceiling/`; all exports were verified against the ledgers with zero mismatches.
+
+**Hindsight ceilings** (perfect choice, inside the frequency, volume and resize budgets; feasible saving vs
+Autopilot-style):
+
+| Choice set | Cell a | Cell b |
+|---|---|---|
+| Locked rule's five choices | 6.65% | 5.52% |
+| Wide flat menu (p80–p99 × margins 0.70–1.60) | 10.73% | 9.72% |
+| Wide menu plus selective 2/4-block daily profiles | 12.33% | 14.79% |
+
+Profiles add 1.6 points on a and 5.1 on b, used by 134 of 2,402 and 85 of 1,515 jobs. The top 20 jobs carry about
+60% (a) and 75–81% (b) of each ceiling.
+
+**E1, the predictor** (issue-time stability rule, then one profile switch; family-grouped five-fold CV on a+b with
+multipliers calibrated inside the folds, plus a forward check trained on close-time week 2): no stage cleared the
+pre-declared bar (at least 2 points over E-class, positive saving vs Autopilot-style, all harm bounds per cell).
+
+| Held out, vs Autopilot-style | Cell a | Cell b | Harm bounds |
+|---|---|---|---|
+| CV, flat | +0.06% | +2.17% | volume fails |
+| Forward, flat | +2.10% | +1.27% | frequency fails on a, volume on b |
+| With profiles | about the same | about the same | fail, with more harm |
+
+Leakage tests passed. **Decision (pre-declared stopping rule, confirmed with Codex):** CPU tuning stops and the
+locked E-class rule stays. Cell c remains the locked E-class transfer check. Memory tuning is deferred to a separate
+study after the CPU freeze.
+
 ## Protocol tooling before the freeze (2026-12-05)
 
 - The amended evaluator (`amended_eval.py`) selects the matured day-28 cohort and requires every requested cell.
