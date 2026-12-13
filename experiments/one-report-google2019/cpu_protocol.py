@@ -25,6 +25,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -557,23 +558,142 @@ def mark_stage_opened(stage, cell):
 GB = 1 << 30
 
 
+MOUNTS, SYS_BLOCK = "/proc/self/mounts", "/sys/block"
+
+
+def backing(path):
+    """(st_dev, image) of the file system that physically stores path: for a loop mount, the device of its backing
+    image (the zstd loops /srv/rnd/z on root and /srv/rnd/zd on /data); otherwise path's own device and None."""
+    real, best = os.path.realpath(path), None
+    unescape = lambda s: re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), s)
+    for line in Path(MOUNTS).read_text().splitlines():
+        fields = line.split()
+        if len(fields) >= 2:
+            source, point = unescape(fields[0]), unescape(fields[1])
+            if (real == point or real.startswith(point.rstrip("/") + "/")) and (best is None or len(point) >= len(best[1])):
+                best = (source, point)
+    loop = re.fullmatch(r"/dev/(loop[0-9]+)", best[0]) if best else None
+    if loop:
+        image = (Path(SYS_BLOCK)/loop.group(1)/"loop"/"backing_file").read_text().strip()
+        return os.stat(image).st_dev, image
+    return os.stat(path).st_dev, None
+
+
+HOST_LIMITS = ("DATA_MIN_FREE_GB", "DATA_MAX_USED_GB", "ROOT_MAX_USED_PCT")
+
+
+def host_limits():
+    """The machine limits .agents/check-limits.sh enforces, read the same way from ROOT/.agents/hosts/<hostname -s>.env
+    (ONE_REPORT_HOST_LIMITS names another file, for tests): DATA_PATH (default /data), DATA_MIN_FREE_GB and
+    DATA_MAX_USED_GB (GiB, as df -BG reports them) and ROOT_MAX_USED_PCT. A missing file or a missing, non-numeric,
+    non-finite or negative limit raises ValueError, so the disk gate fails closed."""
+    path = Path(os.environ.get("ONE_REPORT_HOST_LIMITS")
+                or ROOT/".agents"/"hosts"/f"{socket.gethostname().split('.')[0]}.env")
+    try:
+        text = path.read_text()
+    except OSError as e:
+        raise ValueError(f"no host limits file ({e})")
+    found = {}
+    for line in text.splitlines():
+        k, sep, v = line.split("#", 1)[0].strip().removeprefix("export ").partition("=")
+        if sep:
+            found[k.strip()] = v.strip().strip("'\"")
+    limits = {"DATA_PATH": found.get("DATA_PATH") or "/data"}
+    for k in HOST_LIMITS:
+        try:
+            limits[k] = float(found[k])
+        except (KeyError, ValueError):
+            raise ValueError(f"{path} lacks a numeric {k}")
+        if not (0 <= limits[k] < float("inf")):
+            raise ValueError(f"{path}: {k}={found[k]} is not a finite non-negative number")
+    return limits
+
+
+LOOPS = {"/srv/rnd/zd": "/data/rnd/zdata.img", "/srv/rnd/z": "/srv/rnd/zspool.img"}   # mount point: backing image
+
+
+def positive_setting(name, default, what):
+    """A finite, positive number from the environment, or ValueError (codex/c-zd-review2.out item 2: inf, nan, 0 or a
+    negative value would otherwise charge nothing, or nonsense, to a disk)."""
+    raw = os.environ.get(name, default)
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ValueError(f"disk gate for {what}: {name}={raw!r} is not a number")
+    if not (0 < value < float("inf")):
+        raise ValueError(f"disk gate for {what}: {name}={raw!r} is not a finite positive number")
+    return value
+
+
+def expected_loop(path, what):
+    """A path under one of the zstd loops' mount points (LOOPS) must be on that loop, backed by its image, as
+    .state/jobs/zd-move.sh checks it; ValueError otherwise. Checked before any directory is created: zd is nofail, so
+    an unmounted /srv/rnd/zd is a plain directory on root and the writes would land there (codex/c-zd-review2.out
+    item 2)."""
+    real = os.path.realpath(path)
+    unescape = lambda s: re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), s)
+    for point, image in sorted(LOOPS.items(), key=lambda kv: -len(kv[0])):
+        if real != point and not real.startswith(point.rstrip("/") + "/"):
+            continue
+        sources = [unescape(f[0]) for f in (l.split() for l in Path(MOUNTS).read_text().splitlines())
+                   if len(f) >= 2 and unescape(f[1]) == point]
+        if not sources:
+            raise ValueError(f"disk gate for {what}: {path} is under {point}, which is not mounted")
+        loop = re.fullmatch(r"/dev/(loop[0-9]+)", sources[-1])
+        backing_file = (Path(SYS_BLOCK)/loop.group(1)/"loop"/"backing_file") if loop else None
+        found = backing_file.read_text().strip() if backing_file and backing_file.exists() else None
+        if found is None or os.path.realpath(found) != os.path.realpath(image):
+            raise ValueError(f"disk gate for {what}: {point} is {sources[-1]} backed by {found!r}, not {image}")
+        return point
+    return None
+
+
 def space_needed(needs, what):
-    """needs: [(path, bytes, physical bytes on the root disk)]. Paths on one file system share its free space;
-    anything written to the root disk (directly or through the zstd loop at /srv/rnd/z) must keep it below 80%."""
-    margin = float(os.environ.get("ONE_REPORT_DISK_MARGIN_GB", "10"))*GB
+    """needs: [(path, bytes, physical bytes)]. Paths on one file system share its free space. A path on a loop mount
+    also charges its physical bytes to the file system holding the loop's image: the root disk (/srv/rnd/z) or /data
+    (/srv/rnd/zd), whose free space must hold its direct writes plus the image growth.
+    (Before 2026-12-13 any path under /srv/rnd/z, which also matched /srv/rnd/zd, was charged to root only.)
+    The host limits bind (.state/codex/c-zd-review.out item 1, 2026-12-13): after the charge, the data file system
+    (DATA_PATH) keeps at least DATA_MIN_FREE_GB free (or ONE_REPORT_DISK_MARGIN_GB if larger) and at most
+    DATA_MAX_USED_GB used, and root stays at or below ROOT_MAX_USED_PCT of used + free (df's percentage, as
+    check-limits.sh measures it); any other file system keeps ONE_REPORT_DISK_MARGIN_GB (10) free.
+    Fails closed (codex/c-zd-review2.out item 2): the margin must be finite and positive, every charge finite, and a
+    path under /srv/rnd/z or /srv/rnd/zd must be on that mounted loop with its expected image, all before anything is
+    created."""
+    try:
+        limits = host_limits()
+    except ValueError as e:
+        raise ValueError(f"disk gate for {what}: {e}")
+    margin = positive_setting("ONE_REPORT_DISK_MARGIN_GB", "10", what)*GB
+    for path, size, physical in needs:                # before any mkdir: an unmounted loop must not send writes to root
+        expected_loop(path, what)
+        if not (0 <= size < float("inf") and 0 <= physical < float("inf")):
+            raise ValueError(f"disk gate for {what}: non-finite charge for {path}")
+    data_device = os.stat(limits["DATA_PATH"]).st_dev
     by_device, root_growth, problems = {}, 0, []
+    root_device = os.stat("/").st_dev
     for path, size, physical in needs:
         path.mkdir(parents=True, exist_ok=True)
         device = os.stat(path).st_dev
         by_device.setdefault(device, [path, 0])[1] += size
-        if device == os.stat("/").st_dev or str(path.resolve()).startswith("/srv/rnd/z"):
+        holder, image = backing(path)
+        if holder == root_device:
             root_growth += physical
+        elif image is not None:                       # a loop whose image lives on another disk, e.g. /data
+            by_device.setdefault(holder, [Path(image).parent, 0])[1] += physical
     for device, (path, size) in by_device.items():
-        if shutil.disk_usage(path).free < size + margin:
-            problems.append(f"{path} needs {(size+margin)/GB:.0f} GB free on its file system")
+        usage = shutil.disk_usage(path)
+        floor = max(margin, limits["DATA_MIN_FREE_GB"]*GB) if device == data_device else margin
+        if usage.free < size + floor:
+            problems.append(f"{path} needs {(size+floor)/GB:.0f} GB free on its file system"
+                            + (f" (DATA_MIN_FREE_GB {limits['DATA_MIN_FREE_GB']:g} kept)" if device == data_device else ""))
+        if device == data_device and usage.used + size > limits["DATA_MAX_USED_GB"]*GB:
+            problems.append(f"{limits['DATA_PATH']} would have {(usage.used+size)/GB:.0f} GB used, over DATA_MAX_USED_GB "
+                            f"{limits['DATA_MAX_USED_GB']:g}")
     root = shutil.disk_usage("/")
-    if (root.used + root_growth)/root.total > .80:
-        problems.append(f"the root disk would exceed 80% ({(root.used+root_growth)/root.total:.0%})")
+    share = (root.used + root_growth)/(root.used + root.free)
+    if share > limits["ROOT_MAX_USED_PCT"]/100:
+        problems.append(f"the root disk would exceed {limits['ROOT_MAX_USED_PCT']:g}% ({share:.0%})")
     if problems:
         raise ValueError(f"disk gate for {what}: " + "; ".join(problems))
 
@@ -589,7 +709,7 @@ def disk_gate(cell):
     size = sum(q.stat().st_size for q in snapshot.rglob("*") if q.is_file())
     scratch = Path(os.environ.get("ONE_REPORT_SCRATCH") or ROOT/".state")
     work = (1.7 + .2)*size
-    compression = float(os.environ.get("ONE_REPORT_SCRATCH_COMPRESSION", "1"))
+    compression = positive_setting("ONE_REPORT_SCRATCH_COMPRESSION", "1", cell)   # inf would charge 0 bytes
     space_needed([(scratch, work, work/compression), (STAGED, .2*size, .2*size)], cell)
 
 

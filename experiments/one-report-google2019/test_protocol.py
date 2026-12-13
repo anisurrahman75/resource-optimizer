@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -61,6 +62,12 @@ class ProtocolTest(unittest.TestCase):
             results = exp/"results"
             state = root/".state"
             state.mkdir()
+            # 2026-12-13: the staged disk gate reads the host limits as check-limits.sh does; the synthetic project's
+            # own limits file (its temporary directory as the data path) keeps the workflow independent of this host
+            hosts = root/".agents/hosts"
+            hosts.mkdir(parents=True)
+            (hosts/f"{socket.gethostname().split('.')[0]}.env").write_text(
+                f"DATA_PATH={root}\nDATA_MIN_FREE_GB=1\nDATA_MAX_USED_GB=1000000\nROOT_MAX_USED_PCT=80\n")
             data = root/"data/google-clusterdata-2019/v3"
             data.mkdir(parents=True)
             git = subprocess.check_output(["git","rev-parse","--absolute-git-dir"],cwd=EXPERIMENT,text=True).strip()
@@ -526,6 +533,8 @@ class ProtocolTest(unittest.TestCase):
         cpu("stage","fit","d",error="does not take cell d")
         cpu("reduce-fit",error="complete.json")
         cpu("stage","fit","b",error="disk gate for b",ONE_REPORT_DISK_MARGIN_GB="1e9")   # refused before any claim
+        cpu("stage","fit","b",error="disk gate for b: no host limits file",    # fails closed
+            ONE_REPORT_HOST_LIMITS=str(root/"missing.env"))
         self.assertFalse((results/"staged/stages.log").exists())
         cpu("stage","fit","b")
         cpu("stage","fit","b",error="FileExistsError")
