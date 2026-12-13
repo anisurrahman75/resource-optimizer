@@ -33,3 +33,13 @@ On the complete cell-a CPU cohort, no rule using issue-time information beat the
 ## Event re-acquisition with the staged downloader (2026-12-07)
 
 The maintainer adopted the reviewed staged downloader `data/google-clusterdata-2019/v3/fetch.sh.next` for rebuilding the deleted instance events of cells b and c and for regenerating the d–h planning events. It runs under its own name; `fetch.sh` stays unchanged, so cell a's funnel binding, usage receipts and audit stay valid. Plain `fetch.sh` cannot do this: under the v3 droplist it re-selects the recovered rows (double counting) and re-appends manifest rows. Its SHA-256 at adoption is `fafb218aed8df84f1ee21086fe01b9fd5508d4b9e12a8f124cf164c6b3f9f68a`, recorded with each cell's acquisition record. If a rebuilt cell's event files differ in bytes from its saved funnel binding, the old funnel is archived and the funnel regenerated into a fresh directory; a binding is never edited.
+
+## Final CPU tuning round closed (2026-12-13)
+
+The maintainer asked for every legitimate effort to beat the rival recommenders before the freeze. Agreed with Codex:
+measure hindsight ceilings first, then try one bounded issue-time predictor chosen on cells a and b, locked before
+cell c. The wider menu with selective daily profiles reaches 12.33% (a) and 14.79% (b) in hindsight, but the E1
+predictor failed the harm bounds in every cell and stage. The pre-declared stopping rule keeps the locked E-class rule;
+cell c stays its transfer check; the 10% confirmatory target is unchanged. The paper reports the saving against the
+original requests, the near-zero difference from Autopilot-style, and the hindsight ceilings as opportunities. Memory
+tuning is deferred to a separate study after the CPU freeze. Evidence: [development record](../research/design/development-record.md#final-cpu-tuning-round-on-cells-a-and-b-2026-12-12-to-2026-12-13).
