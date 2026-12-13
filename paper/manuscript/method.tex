@@ -1,142 +1,119 @@
-\section{Method}
-\subsection{F0 and the candidate grid}
-Let \(H=[t-168,t)\) be the lookback, with time measured in hours. Each observed instance
-\(j\) in hour \(a\) contributes one value \(x_{ja}\), its largest observed
-five-minute mean CPU or its largest five-minute peak memory in that hour,
-depending on the resource. Memory peaks come from
-\texttt{maximum\_usage.memory}. For a target hour \(h\), the calendar distance \(d(h,a)\) is the circular distance in local hours of day divided by 12,
-plus one if exactly one of the two hours falls on a weekend. Give each
-instance-hour weight \(\exp(-d(h,a)/b)\), with bandwidth \(b=1\). For any set of historical hours
-\(S\subseteq H\) and quantile level \(\tau\), \(Q_\tau(h,S)\) is the smallest observed value whose cumulative
-normalized weight reaches \(\tau\). Concurrent replicas contribute separate
-observations because a single request must serve them all.
-
-Split \(H\) into the first 144 hours \(B\) and final 24 hours \(L\).
-For each observed instance-hour in \(L\), subtract \(Q_{0.5}(a,B)\) from
-\(x_{ja}\). Let \(\delta\) be the unweighted median residual, averaging the
-middle pair for even counts. F0 issues hourly values
-\(\max(0,Q_\tau(h,H)+\delta)\). The constant shift preserves the calendar
-profile while allowing for a recent level change.
-
-A CPU grid policy \(\pi=(\tau,K)\) partitions
-each trace day into \(K\) equal blocks starting at trace midnight.
-Cross four quantiles (0.80, 0.90, 0.95 and 0.99) with one, two
-or four daily blocks. Take the largest
-hourly value in each block and round upward to a multiple of 0.0001
-normalized CPU. For memory, cross quantiles 0.95, 0.99, 0.995 and 1.0
-with headroom multipliers 1.0, 1.1 and 1.2. Take the largest hourly forecast
-over a single 168-hour block, multiply by headroom, then round upward to
-0.0001 normalized memory units. This permits at most one adjustment, at issue.
-Before observing outcomes, archive every candidate, the
-cutoff and the issuing method's starting request. Ineligible history
-triggers abstention and retention of the current request.
-
-\subsection{Scoring a closed report}
-For interval piece \(i\), write \(u_i,r_i,\Delta_i\) for window mean CPU or peak memory,
-candidate request and observed duration in hours. Within one collection-week,
-reserved resource-unit-hours and shortfall volume (both in normalized trace units) are
+\section{Method}\label{sec:method}
+\subsection{Weekly replay and scoring}
+Each method issues its request at a weekly cutoff using only measurements
+available by then, and the request is held for the next 168 hours. Time
+is measured in hours. For observed interval piece \(i\) of a job in the
+scored week, write \(u_i\) for the five-minute mean CPU, \(r_i\) for the
+issued per-instance request and \(\Delta_i\) for the observed duration.
+Reserved CPU-unit-hours and shortfall volume, both in normalized trace
+units, are
 \[
- R=\sum_i r_i\Delta_i,\qquad V=\sum_i (u_i-r_i)_+\Delta_i .
+ R=\sum_i r_i\Delta_i,\qquad V=\sum_i (u_i-r_i)_+\Delta_i ,
 \]
-Here \((v)_+=\max(v,0)\) for a real value \(v\). Shortfall frequency \(f\) is the fraction of observed
-instance-hours with any shortfall. A partially observed hour counts once
-in this fraction. Only its observed duration contributes to \(R\) and
-\(V\). For the conditional p95 shortfall magnitude, include only positive
-shortfalls and count each measurement once per contiguous segment with a
-constant request. Let \(s\) be the unweighted empirical p95 of
-lookback \(x_{ja}\) times observed instance-time in the scored week.
-Require positive scale and score cost
-as \(c=R/s+\gamma m\), with change cost per adjustment \(\gamma=0.005\), where \(m\) counts changes of the common request,
-including the transition from the archived start. Equal adjacent blocks
-contribute zero changes. Every alternative on a given report starts from
-the same issuing learner state.
+with \((v)_+=\max(v,0)\). Shortfall frequency \(f\) is the fraction of
+observed instance-hours that contain any shortfall; a partially observed
+hour counts once in \(f\), while only its observed duration enters \(R\)
+and \(V\). Changes count the resize epochs of the common request,
+including the transition from the method's previous request.
+% source: research/design/amendment-autopilot-primary.md#success-criteria-replace-2-success-e-versus-p-for-the-primary-test (resize epochs)
 
-For memory, a peak above the applicable request marks each overlapping
-instance-hour once. Volume charges peak excess across the measured duration
-of each constant-request piece. Peak timing and duration within the window
-are unknown.
+A measurement becomes available at its window end. For the primary
+outcome we let measurements mature: a 300-second window that straddles a
+cutoff is split, and each week scores its own duration against its own
+request. A close-time sensitivity scores the same issued requests using
+only measurements available at the cutoff and reports the excluded
+duration. Requests and every input to a decision stay as issued.
+% source: memory/decisions.md#weekly-outcome-accounting-2026-11-26
 
-A measurement becomes available at its window end. For the primary outcome
-we let measurements mature, including windows ending just after the final
-cutoff. Split a straddling 300-second window at the cutoff. Each week
-receives its own duration and request for exposure, reservation, frequency,
-volume and conditional shortfall magnitude. Each second contributes once. The close-time
-sensitivity scores the same issued schedules using only measurements available
-at close and reports the duration excluded. A late piece can revise an
-outcome. Forecasts, development priors, archived feedback vectors and all
-subsequent choices remain as issued.
+\subsection{Comparators}
+\paragraph{Request.} The job's initial request, carried forward unchanged
+for the issued week. It is what a deployment gets without any weekly
+review. We use it as the descriptive baseline, not as a test.
+% source: research/design/amendment-autopilot-primary.md#comparators
 
-\subsection{Pooling and selection}
-For each candidate, average development weekly \(f\) and \(c\)
-separately with one vote per eligible collection. P takes the lowest-cost
-policy satisfying the pooled frequency target. Compare exact fractions,
-including pooled and shrunken means, to \(1/20\) for CPU or \(1/100\) for memory. Equality is feasible.
-Rounding a displayed percentage has no effect on eligibility. If the pooled feasible set is empty, minimize
-frequency, then cost. Throughout, objective ties favor higher \(\tau\),
-then fewer CPU blocks or smaller memory headroom. P retains its setting and recomputes F0 every week.
+\paragraph{Autopilot-style.} We adapt the serving-job moving-window p95
+rule of Autopilot~\cite{rzadca2020autopilot} (its Sections~3.2.1--3.2.2,
+Equations~1 and~3). Five-minute mean CPU measurements are pooled across a
+job's instances and weighted by observed exposure, load and a 12-hour
+exponential decay. The rule takes the weighted 95th percentile at each of
+the twelve five-minute cutoffs in the final hour before issue and keeps
+the largest. It multiplies that value by 1.15, rounds up to 0.0001
+normalized units, and holds the result for one week using seven days of
+history.
+% source: research/design/amendment-autopilot-primary.md#comparators; experiments/one-report-google2019/policies.py (histogram_targets, window_max)
+This is a weekly replay reference, not a reproduction of the production
+system. Autopilot aggregates histograms of finer-grained samples, uses a
+mean for batch jobs and p90 or p95 for serving jobs, varies headroom with
+limit size, updates continuously and also runs an ML
+recommender~\cite{rzadca2020autopilot}. We apply one serving rule to the
+whole cohort, on five-minute trace means, at a weekly cadence.
 
-E adapts Shrunken-SAA~\cite{gupta2022pooling} to this discrete constrained
-decision. For either score \(z\in\{f,c\}\) and \(k\) completed eligible
-reports of the same collection, let \(\bar z_{\rm pool}\) denote the
-development mean and \(z_\ell\) the score on closed report \(\ell\). With
-prior strength \(n_0\) in workload-weeks, estimate
+\paragraph{Other references (descriptive).} A VPA-style target uses a
+24-hour half-life, a time-weighted 90th percentile and a 15\% margin,
+following revision \texttt{d0b0456} of the upstream
+recommender~\cite{kubernetes2026vpa}; it omits container floors expressed
+in physical cores. Static lookback p95 and p99 requests complete the
+external set. All references use the same history, cutoff, starting
+request and exposure, and issue one flat weekly level in trace units.
+% source: experiments/one-report-google2019/policies.py (histogram_targets)
+
+\subsection{The locked rule, E-class}\label{sec:eclass}
+E-class chooses each week among five flat weekly levels: Autopilot-style
+and four near variants of the same computation, namely margin 1.14,
+margin 1.10, the 90th percentile with margin 1.15, and a 72-hour
+half-life with margin 1.15.
+% source: experiments/one-report-google2019/frozen/freezecand.json (library); experiments/one-report-google2019/policies.py (LIBRARY)
+It assigns each job to a class from two features known at issue: the
+issued Autopilot-style level times the lookback's observed instance-hours
+(a size proxy), and the observed instance-hours divided by 168 (the mean
+number of observed instances). Class edges are 0.01, 0.1, 1, 10 and 100
+for size and 10, 100 and 1,000 for instances; 13 classes are populated.
+% source: experiments/one-report-google2019/frozen/freezecand.json (size_edges, replica_edges, classes)
+Each class has a nominated variant and a prior for three per-hour
+differences against Autopilot-style: reserved CPU, shortfall hits, and
+volume above \(1.05\) times Autopilot-style's volume.
+
+At the first issue (\(k=0\)) E-class issues Autopilot-style. At \(k=1\)
+it reads the job's closed report, which scores the nominee and
+Autopilot-style on last week's usage, and shrinks each of the three
+differences toward the class prior,
 \[
- \widehat z_k(\pi)=
- \frac{n_0\bar z_{\rm pool}(\pi)+\sum_{\ell=1}^{k} z_\ell(\pi)}
-      {n_0+k},\qquad n_0=2 .
+ \widehat{z}=\frac{n_0\,\bar z_{\rm class}+z_{\rm own}}{n_0+1},\qquad n_0=2,
 \]
-E minimizes estimated cost among candidates with
-\(\widehat f_k(\pi)\leq\epsilon\), reverting to P's setting if none qualify.
-All candidates need a prior and valid scores on the same feedback cohort.
-At \(k=0\) equality with P is an assertion. At \(k=1\) the report receives
-one-third of the weight in each estimate. We record fallbacks, achieved
-frequency and duplicate rounded schedules. The constraint applies to an
-estimate and needs evaluation on the subsequent week.
+as in Shrunken-SAA~\cite{gupta2022pooling}. It issues the nominee only if
+the shrunken reservation difference is negative, the hit difference is at
+most 0.5 percentage points and the volume gap is at most zero. Otherwise,
+or when the class nominates Autopilot-style, a report is missing or a
+score is unusable, it issues Autopilot-style.
+% source: experiments/one-report-google2019/run.py (class_choice); experiments/one-report-google2019/frozen/freezecand.json (own, selected_caps [0.005, 1.05], own_report_n0 2)
+The library, classes, caps and prior strength were chosen on cell~a's
+week-2 reports by five-fold cross-validation grouped by job family, and
+locked before any outcome of cells b or c was read
+(Section~\ref{sec:development}).
+% source: research/design/development-record.md#cell-a-cpu-2026-12-05 (model selection for the locked rule)
+Because all five choices are close to Autopilot-style, even a perfect
+choice among them has a low ceiling (Section~\ref{sec:ceilings}).
 
-\subsection{Controls and references}
-The adaptive controls initialize at P, so E and both freshness controls
-score the same twelve alternatives from a common starting request. Pooled-refresh takes the mean score vector across eligible reports in the
-cell at close and issues one shared setting per cell. Each collection counts once, including jobs that later disappear.
-Matched-other substitutes one unrelated collection's vector from the same
-cell and closed week. Both use E's prior, constraint and fallback. The
-matched rule uses log lookback p95 of the resource and log observed instance-time from
-before the feedback week. Standardize with development means and standard
-deviations, omit constant dimensions and minimize squared distance, breaking
-ties by lowest collection ID. Match with replacement and record reuse.
-
-Group IDs within a cell using shared known user and logical job name or
-documented parent/child and shared non-sentinel parent links. Use connected
-groups known by issue. Exclude self, siblings and ambiguous identities
-from unrelated matches. A related-execution control takes the latest
-eligible report from a different ID with the same known user and logical
-name. Break closing-time ties by matching distance then ID. Record age and
-repeat with same-week donors. A peer-pool control averages one nearest donor
-from each of the nearest three distinct unrelated families, using fewer if
-necessary. Record support and revert to P when no donor qualifies.
-
-The last-week winner sets \(n_0=0\) at update. E-fixedK restricts E to P's
-CPU block count (or its headroom for memory). With that second axis fixed, trackers start at P's quantile and
-add \(\eta(f_{\rm issued}-\epsilon)\) to their continuous quantile state \(q\).
-Here \(f_{\rm issued}\) is the close-time frequency of the schedule each
-tracker actually issued, and the step size is \(\eta=1\).
-They clip the updated value to \([0.80,0.99]\) for CPU or \([0.95,1.0]\) for memory. Q-cont issues \(q\). Q-grid issues the nearest grid quantile
-with midpoint ties upward. Each retains its continuous state and uses its
-own issued frequency.
-
-External references use the same week of history, issue cutoff, starting
-request and exposure. They repeat last week's same-hour median across
-instances, issue a static lookback p95 or p99, or issue a histogram target.
-For CPU the VPA-style target uses a 24-hour half-life, time-weighted p90 and 15\%
-margin~\cite{kubernetes2026vpa}. The Autopilot-style moving-window target
-uses a 12-hour half-life, load-weighted serving p95, 15\% margin and a
-maximum over the final hour's twelve five-minute cutoffs~\cite{rzadca2020autopilot}.
-The VPA adaptation follows revision \texttt{d0b0456} and omits
-container floors expressed in physical cores. Both produce a flat weekly request in trace units using observed-value bins.
-For memory, the Autopilot-style reference uses the largest lookback peak
-times 1.15. The VPA-style reference takes the decayed 90th percentile of
-24-hour peaks with a 24-hour half-life and the same margin. Same-hour
-repeat provides an hourly descriptive reference for memory.
-The retrospective reference O replays each fixed grid candidate's own path
-and chooses per collection by mean weekly scores across the common interval,
-using P's feasibility and tie rules. O has access to future outcomes and an
-adaptive sequence can outperform it.
+\subsection{Fixed pooled rule and freshness controls}
+The originally registered design compared a shrinkage selector with a
+fixed pooled rule P~\cite{gupta2022pooling}. P and two freshness controls
+stay in the protocol. All three choose among twelve schedules built from a
+calendar-weighted forecaster over the same seven-day lookback: four upper
+quantiles (0.80, 0.90, 0.95, 0.99) crossed with one, two or four equal
+daily blocks, each block set to the largest hourly forecast and rounded
+up to 0.0001 units.
+% source: research/design/paper-algorithm-plan.md#2-protocol-register and #4-fixed-resource-forecaster-and-request-schedule
+P applies the schedule whose mean development cost is lowest among those
+with mean shortfall frequency at most 5\%, where cost is reservation
+scaled by the job's lookback p95 plus 0.005 per change.
+% source: research/design/paper-algorithm-plan.md#2-protocol-register and #6-decision-rules-and-controls
+\emph{Pooled-refresh} replaces the job's own report with the equal-job
+mean report of the same cell and closed week, and \emph{matched-other}
+substitutes the report of one unrelated job matched on lookback p95 and
+observed instance-time, excluding the job's family. Both combine that
+report with the pooled prior at \(n_0=2\) and fall back to P when no
+schedule qualifies.
+% source: research/design/paper-algorithm-plan.md#6-decision-rules-and-controls
+They ask whether equally recent evidence from other jobs would do as well
+as the job's own report. Families group IDs within a cell that share a
+known user and logical job name or a documented parent link.

@@ -1,0 +1,162 @@
+\section{Development Evidence}\label{sec:development}
+Everything in this section comes from development cells a and b. Cell~a
+was inspected repeatedly while the method was built, so its numbers are
+in-sample. Cell~b was run once with the locked rule and is an
+out-of-sample transfer check, but it was chosen as a development cell and
+does not confirm anything. Cell~c's transfer check is \pending{}. The
+confirmatory evidence is in Section~\ref{sec:results}.
+% source: research/design/development-record.md#what-each-cell-has-been-used-for
+
+\begin{table}[t]
+\caption{Development comparisons at day 28 (not confirmatory). Reduction
+is one minus the ratio of reserved CPU-unit-hours, with a two-sided 95\%
+interval; negative means the first method reserved more.}
+\label{tab:dev}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcc@{}}\toprule
+Comparison & Cell a & Cell b \\ \midrule
+Jobs scored & 2,402 & 1,515 \\
+Autopilot-style vs.\ Request & 25.3\% [5.3, 42.9] & 39.8\% [33.3, 48.8] \\
+E-class vs.\ Request & 25.2\% [5.3, 42.9] & 40.1\% [33.5, 49.0] \\
+E-class vs.\ Autopilot-style & \(-0.07\%\) [\(-1.27\), 0.88] & 0.40\% [0.19, 0.69] \\
+\quad leave the largest job out & --- & 0.47\% \\
+\quad harm gates & volume fails & pass \\
+E-class vs.\ VPA-style & \(-27.4\%\) [\(-37.2\), \(-20.6\)] & \(-15.9\%\) [\(-22.3\), \(-10.8\)] \\
+Cell c, all rows & \multicolumn{2}{c}{\pending{}} \\
+\bottomrule\end{tabular}
+\par\smallskip\raggedright\footnotesize
+% source: research/design/development-record.md#cell-a-cpu-2026-12-05 (pilot 2,402 jobs, 21.7% [3.3, 40.7]; acceptance -0.07% [-1.27, +0.88], volume bound fails)
+% source: research/design/development-record.md#cell-b-transfer-cpu-2026-12-12 (1,515 jobs; +0.40% [+0.19, +0.69]; leave-largest +0.47%; see the next source line)
+% source: research/design/development-record.md#request-contrasts-for-the-locked-rule-2026-12-13 (Request and VPA-style rows)
+\end{table}
+
+\subsection{What a weekly update saves over Request}
+Table~\ref{tab:dev} leads with the baseline an operator has without a
+weekly review. Weekly Autopilot-style reserved 25.3\% less CPU than
+Request on cell~a (5.3\% to 42.9\%) and 39.8\% less on cell~b (33.3\%
+to 48.8\%). E-class reserved 25.2\% and 40.1\% less. Nearly all of the
+saving comes from updating weekly with a strong recommender; the
+learned rule adds almost nothing on top.
+% source: research/design/development-record.md#request-contrasts-for-the-locked-rule-2026-12-13 The saving varies widely between cells,
+which is one reason the confirmatory estimand weights five cells equally.
+
+\subsection{What E-class adds over Autopilot-style}
+The amendment that made Autopilot-style the primary comparator followed
+cell~a's pilot: there, the grid selector reserved 4.9\% \emph{more} than
+Autopilot-style (interval \(-16.6\%\) to \(+4.0\%\)), with more shortfall
+hours, and failed every gate on extra request changes (about three per
+job against a limit of one).
+% source: research/design/development-record.md#cell-a-cpu-2026-12-05 (formal-cohort pilot); research/design/amendment-autopilot-primary.md#why
+Before locking E-class we tried several issue-time selectors on cell~a,
+trained on week~2 and scored on week~3. Choosing each job's past winner
+was 33--39\% worse than Autopilot-style, a winner's curse. One shared
+variant gave \(+2.9\%\). Per-instance shrinkage gave 1.87\% (1.33\% to
+2.40\%) but failed the hit and volume bounds. A class rule that appeared
+to save 3.6\% was withdrawn because its classes used the outcome week's
+size and replica count.
+% source: research/design/development-record.md#cell-a-cpu-2026-12-05 (causal selectors; per-instance shrinkage trial)
+
+The locked rule is, in practice, Autopilot-style. On cell~a the full
+replay matched the analysis reference for all 2,402 jobs and reserved
+57,842 CPU-unit-hours against Autopilot-style's 57,800, a reduction of
+\(-0.07\%\). Its shortfall volume was lower (61.1 against 66.1), but the
+one-sided upper bound on the volume criterion was \(+1.6\times10^{-6}\)
+against a limit of zero, so that gate failed; the frequency and change
+bounds (0.0011 and 0.0062) passed.
+% source: research/design/development-record.md#cell-a-cpu-2026-12-05 (cell-a acceptance passed)
+On cell~b E-class saved 0.40\% (0.19\% to 0.69\%) and passed all three
+harm gates: the frequency difference was \(+0.10\) points (upper bound
+\(+0.17\)), the volume bound was negative and extra resizes were 0.0007
+per job (upper bound 0.0066). Leaving out the largest job gave 0.47\%.
+% source: research/design/development-record.md#cell-b-transfer-cpu-2026-12-12
+This is the scale of the gain over Autopilot-style: a few tenths of a
+percent, far from the 10\% target. E-class reserved 27.4\% and 15.9\% more than
+the VPA-style reference on cells a and b; VPA-style's harms are
+\todo{report VPA-style harms from the amended evaluation}.
+% source: research/design/development-record.md#request-contrasts-for-the-locked-rule-2026-12-13
+
+\subsection{Hindsight ceilings: opportunity, not results}\label{sec:ceilings}
+To see whether any weekly choice could reach 10\%, we computed hindsight
+ceilings: the saving against Autopilot-style when each job's weekly
+choice is picked with knowledge of its outcome week, subject to pooled
+budgets of one extra point of shortfall frequency, 1.10 times
+Autopilot-style's volume and the change budget.
+% source: research/design/development-record.md#final-cpu-tuning-round-on-cells-a-and-b-2026-12-12-to-2026-12-13; research/design/beating-autopilot-plan.md#the-approach-ceiling-first-then-prediction
+Table~\ref{tab:ceilings} gives the results. No real operator has this
+knowledge. The ceilings bound what a better predictor could achieve with
+each menu; they are not savings anyone achieved.
+
+\begin{table}[t]
+\caption{Hindsight ceilings: feasible saving against Autopilot-style with
+perfect knowledge of the outcome week, inside the pooled harm budgets.
+Opportunity analysis on development cells, not an achieved result.}
+\label{tab:ceilings}
+\centering\footnotesize
+\begin{tabular}{@{}lcc@{}}\toprule
+Weekly choice set & Cell a & Cell b \\ \midrule
+E-class's five choices & 6.65\% & 5.52\% \\
+Wide flat menu (p80--p99, margins 0.70--1.60) & 10.73\% & 9.72\% \\
+Wide menu plus selective daily profiles & 12.33\% & 14.79\% \\
+\midrule
+E-class at issue time (achieved) & \(-0.07\%\) & 0.40\% \\
+\bottomrule\end{tabular}
+% source: research/design/development-record.md#final-cpu-tuning-round-on-cells-a-and-b-2026-12-12-to-2026-12-13 (ceilings); #cell-a-cpu-2026-12-05 and #cell-b-transfer-cpu-2026-12-12 (achieved)
+\end{table}
+
+Three readings follow. First, even with perfect hindsight, E-class's
+five-choice menu cannot reach 10\% on either cell. Second, the headroom
+is concentrated: selective two- or four-block daily profiles add 1.6
+points on cell~a and 5.1 on cell~b but are used by only 134 of 2,402 and
+85 of 1,515 jobs, and the 20 largest jobs carry about 60\% (cell~a) and
+75--81\% (cell~b) of each ceiling.
+% source: research/design/development-record.md#final-cpu-tuning-round-on-cells-a-and-b-2026-12-12-to-2026-12-13
+Third, on cell~a we split the 13.77-point gap between the locked rule and
+a hindsight choice of shared levels plus per-instance options: 2.48
+points come from per-instance options, 4.57 from narrowing the shared
+menu to five choices, and 6.72 from choosing before the week with this
+rule. One job alone accounts for 1.38 points of the menu step.
+% source: research/design/development-record.md#cell-a-cpu-2026-12-05 (where the hindsight headroom goes)
+Carrying each job's best week-2 choice into week~3 broke the budgets
+(shortfall frequency up 1.99 to 3.10 points), and shifting carried
+choices up until they fit gave \(-6.24\%\).
+% source: research/design/development-record.md#cell-a-cpu-2026-12-05 (carrying last week's choice forward)
+
+\subsection{A predictor that did not transfer}
+In a final round we built one bounded issue-time predictor, E1, to reach
+those ceilings: a stability rule on the wide flat menu, then one profile
+switch. It was chosen by family-grouped five-fold cross-validation on
+cells a and b, with budget multipliers calibrated inside the folds, plus
+a forward check trained on week~2. Its pre-declared bar was at least two
+points over E-class, positive saving against Autopilot-style and all
+harm bounds in each cell.
+% source: research/design/development-record.md#final-cpu-tuning-round-on-cells-a-and-b-2026-12-12-to-2026-12-13; research/design/beating-autopilot-plan.md#phase-3-lock-then-check-once-on-cell-c
+No stage cleared it (Table~\ref{tab:e1}). The flat forward check saved
+2.10\% on cell~a and 1.27\% on cell~b, but broke the frequency bound on
+cell~a and the volume bound on cell~b; adding profiles gave about the
+same saving with more harm. Leakage tests passed. Under the pre-declared
+stopping rule, tuning stopped and E-class stayed locked.
+% source: research/design/development-record.md#final-cpu-tuning-round-on-cells-a-and-b-2026-12-12-to-2026-12-13; memory/decisions.md#final-cpu-tuning-round-closed-2026-12-13
+
+\begin{table}[t]
+\caption{Held-out saving of predictor E1 against Autopilot-style on the
+development cells. No stage passed its pre-declared bar.}
+\label{tab:e1}
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccl@{}}\toprule
+Stage & Cell a & Cell b & Harm bounds \\ \midrule
+CV, flat & 0.06\% & 2.17\% & volume fails \\
+Forward, flat & 2.10\% & 1.27\% & frequency (a), volume (b) fail \\
+With profiles & \(\approx\) same & \(\approx\) same & fail, more harm \\
+\bottomrule\end{tabular}
+% source: research/design/development-record.md#final-cpu-tuning-round-on-cells-a-and-b-2026-12-12-to-2026-12-13
+\end{table}
+
+\paragraph{What development tells us.} Updating requests weekly saves a
+large share of the CPU that carried-forward requests reserve. A weekly
+Autopilot-style recommender already captures nearly all of it on these
+cells. Hindsight shows another 12--15\% that a richer weekly choice could
+in principle release, concentrated in a few large jobs, but the
+issue-time information we tried does not predict which choice to make.
+The confirmatory test of the 10\% target is run and reported as frozen.

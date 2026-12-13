@@ -1,20 +1,31 @@
 # Paper title
 
-**Chosen title (2026-11-30):** History-Aware CPU and Memory Cost Optimization for Cloud Workloads
+**Chosen title (2026-12-13):** How Much CPU Can One Weekly Report Save? A Trace Replay of Rightsizing in Borg
 
-The title was changed from the 2026-11-28 CPU-only wording when memory became a confirmatory resource ([memory extension](../research/design/memory-extension.md)). The system name will be added as a prefix once it is chosen.
+It replaces "History-Aware CPU and Memory Cost Optimization for Cloud Workloads" (2026-11-30). The paper is now
+CPU-only, memory is a separately registered follow-up, and the story leads with the saving of a weekly update over
+the carried-forward request, then the gain over weekly Autopilot-style
+([publication roadmap](../research/design/publication-roadmap.md#decisions),
+[amendment](../research/design/amendment-autopilot-primary.md)). The question form fits any confirmatory outcome:
+the answer can be "a lot against Request, little against Autopilot-style". It was the working title recorded in the
+[cell-a reframe decision](../memory/decisions.md).
 
-Define scheduling cost once in the abstract. The selector combines scaled reserved CPU-hours and change cost. The primary endpoint is reserved CPU-hours. A billing claim would require a Kubernetes replay that converts reservations to billed node-hours and applies prices.
+Define reserved CPU-unit-hours once in the abstract. A billing claim would require a replay that converts
+reservations to billed node-hours and applies prices.
 
-Optional subtitle, if a venue rewards a specific hook: "Own History versus Fleet Priors on Google Borg".
+Middleware 2027 allows an arXiv preprint during review, but the submission must use a different system name than any
+version posted online. Keep "Borg" (the trace) and add no system name to the title.
 
-Middleware allows an arXiv preprint during review only under a different title. Candidates for that version:
+## Alternatives
 
 | Alternative | Best fit |
 | --- | --- |
-| Your History or the Fleet's? Optimizing CPU Request Cost After One Week of Evidence | Any outcome |
-| Personalization or Just Fresher Data? Weekly CPU Cost Optimization from a Workload's Own History | If the freshness controls are the main finding |
-| Trust Your Own History? Cutting CPU Cost After Just One Week | Any outcome |
-| Fleet Priors Are Hard to Beat: A Pre-Registered Test of Personalized CPU Cost Optimization | If E does not beat P |
+| Weekly Updates Save the CPU, Learning Adds Little: A Frozen Test Against Autopilot-Style Rightsizing on Borg | If the primary 10% test fails, as development predicts |
+| What Is a Weekly CPU Review Worth? Request, Autopilot-Style and a Learned Rule on the Borg Trace | Any outcome; names all three comparators |
+| How Much CPU Can One Weekly Report Save? Hindsight Headroom and Issue-Time Reality in Borg | If the hindsight ceilings become the main discussion |
+| Your History or the Fleet's? Optimizing CPU Request Cost After One Week of Evidence | Any outcome (earlier candidate; framed around the old fleet-rule comparison) |
+| Trust Your Own History? Cutting CPU Cost After Just One Week | Any outcome (earlier candidate) |
 
-The earlier titles about pod traffic, memory and monthly schedules described a parked design and are no longer candidates.
+The earlier titles about pod traffic, memory, monthly schedules and the fixed fleet rule P as the main comparator
+("Fleet Priors Are Hard to Beat", "Personalization or Just Fresher Data?") described designs that are no longer the
+paper's primary test.

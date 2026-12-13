@@ -6,22 +6,14 @@ these commands from the artifact root:
 make test-one-report
 make one-report-synthetic
 \end{verbatim}
-The synthetic report and its issue and close journals
-illustrate the data format. To build the manuscript and its event funnel
-table, run \texttt{make} in the paper directory.
+To build the manuscript and its eligibility table, run \texttt{make} in
+the paper directory.
 
-The planned evidence package joins each result to its extraction SQL and
+The evidence package will join each result to its extraction queries,
 schema snapshot, input hashes, environment versions, source revision,
-cell assignments, seed and dated protocol manifest. The eligibility release
-will document access requirements, exclusions and joined exposure. Schedule
-and action ledgers should identify cutoff, candidate values, starting
-request, chosen rule, donor support, fallbacks, matured scores, scores available at close and excluded duration. This
-allows a reproducer to recompute the primary table from paired ledgers.
-
-Before release, validate interval conservation over migration and partial
-hours, sparse and tied request updates, as-of joins, and invariance to
-future observations. Check exact cold-start equality, own-path boundary
-changes and donor-family exclusions on redistributable examples. Archive
-the local replay configuration, arrivals, run order and effective resize
-events alongside service measurements. The pilot freeze, audited trace
-ledgers and lab logs are pending artifact components.
+cell assignment, seed, the locked E-class table with its SHA-256 digest,
+the dated development record and the freeze record. Ledgers record, for
+every job-week, the cutoff, starting request, issued request, E-class's
+class, nominee and accept-or-veto reason, matured and close-time scores,
+and excluded duration, so a reader can recompute every table from the
+paired ledgers. The audited d--h ledgers are \pending{}.

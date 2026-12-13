@@ -1,32 +1,49 @@
 \section{Related Work}
-Tirmazi et al. compare five-minute peak CPU slack across vertical-scaling
-modes in Figure~14~\cite{tirmazi2020borg}. At each sampled task interval they measure the positive part of
-(request minus maximum usage) divided by the request. We ask how a schedule fixed before the
-week changes reserved CPU-hours and shortfall on the same observed instance-time.
+\paragraph{Production vertical autoscalers.}
+Autopilot sizes Borg jobs from moving-window statistics of their usage
+and also evaluates alternative limits from historical costs, charging for
+changes and drawing on related executions~\cite{rzadca2020autopilot}. We
+use its serving moving-window rule as the primary comparator, adapted to
+a weekly cadence. The Kubernetes Vertical Pod Autoscaler recommends
+container requests from decayed usage histograms~\cite{kubernetes2026vpa};
+we replay a VPA-style target as a descriptive reference.
+CaaSPER resizes database CPU online and measures throttling and
+performance~\cite{pavlenko2024caasper}; our replay measures reservation and
+shortfall, not service.
 
-Bashir et al. study overcommitment on the recorded placements in cell~a,
-week~1, restricting the trace to top-level tasks in scheduling classes 2
-and 3~\cite{bashir2021limit}. They use a within-window 90th percentile as
-a peak proxy and cap usage at the historical limit to model contention.
-Our replay retains uncapped five-minute mean CPU so that an observed
-excursion above a request contributes to shortfall.
+\paragraph{The Borg trace.}
+Tirmazi et al.\ compare peak CPU slack across vertical-scaling modes in
+the 2019 trace~\cite{tirmazi2020borg}. Bashir et al.\ study overcommitment
+on cell~a, capping usage at the historical limit to model
+contention~\cite{bashir2021limit}. Van Loo et al.\ characterize one
+cell~\cite{vanloo2022characterization}. We instead fix a week of requests
+before it starts and score reserved CPU-unit-hours and shortfall on the
+same observed instance-time, keeping uncapped five-minute means.
 
-Autopilot evaluates alternative per-job limits from historical usage,
-discounts earlier costs and charges for changes. It also draws on related
-executions~\cite{rzadca2020autopilot}. Its cost-based selector is a direct
-precedent for scoring decisions the operator could have taken. Our
-implemented reference follows its moving-window serving policy. Five-minute
-trace means and a one-week cutoff limit fidelity to its finer production
-histograms. Table~\ref{tab:prior-work} distinguishes the published decisions from
-our weekly adaptations.
+\paragraph{Pooling and transfer.}
+Shrunken-SAA combines each problem's empirical distribution with a pooled
+anchor~\cite{gupta2022pooling}; E-class applies the same arithmetic to a
+class prior and one weekly report. Resource Central predicts properties of
+new VMs from fleet and subscription history~\cite{cortez2017resourcecentral},
+Quasar combines fleet knowledge with brief profiling~\cite{delimitrou2014quasar},
+and AWARE transfers autoscaling policies with reinforcement
+learning~\cite{qiu2023aware}. These motivate our pooled-refresh and
+matched-other controls, which ask whether equally recent evidence from
+other jobs does as well as the job's own report.
+
+\paragraph{Forecast-based provisioning.}
+Theta-Scan picks recurrent periods by held-out error and measures both
+frequency and degree of provisioning errors~\cite{berral2021thetascan}.
+ROS predicts next-day VM reservations from the previous week's
+demand~\cite{shi2022ros}. Seagull schedules backups from day-ahead load
+forecasts~\cite{poppe2020seagull}. Table~\ref{tab:prior-work} summarizes
+the evidence each design uses.
 
 \begin{table*}[t]
-\caption{Evidence available when each method makes its decision. Horizon
-describes how far ahead it acts or when it revises the decision. Own history
-includes target profiling or feedback as indicated. Frozen schedule asks
-whether the method commits a week of requests before observing usage
-in that week. The freshness control substitutes another workload's report
-from the same closed week. A dash means the cited design does not describe
+\caption{Evidence available when each method decides. Frozen schedule asks
+whether the method commits a week of requests before observing that
+week. The freshness control substitutes another workload's report from
+the same closed week. A dash means the cited design does not describe
 that feature.}
 \label{tab:prior-work}
 \centering\small
@@ -49,43 +66,10 @@ Quasar~\cite{delimitrou2014quasar} & Resources and placement & Admission, then r
 AWARE~\cite{qiu2023aware} & Autoscaling action & Online control & Target interactions & Policy transfer & --- & --- \\
 Theta-Scan~\cite{berral2021thetascan} & Vertical sizing & Forecast interval & Recurrent load & --- & --- & --- \\
 Resource Central~\cite{cortez2017resourcecentral} & VM placement support & VM arrival & None at arrival & Fleet and subscription history & --- & --- \\
-Seagull~\cite{poppe2020seagull} & Backup timing & Day ahead & Server load & Shared fit tested & --- & --- \\
 ROS~\cite{shi2022ros} & VM reservation & Day ahead, with revisions & Tenant demand & Demand classes & --- & --- \\
 CaaSPER~\cite{pavlenko2024caasper} & Database CPU & Online resize & Usage and throttling & --- & --- & --- \\
-Karasu~\cite{scheinert2023karasu} & Cluster size and type & Per run & Target trials & Other workload runs & --- & --- \\
-Xue et al.~\cite{xue2022autoscaling} & Instance count & Online scaling & Service history & Cross-service training & --- & --- \\
 \midrule
-This protocol & CPU and memory requests & Week ahead & One closed report & Fleet prior and peer reports & Yes & Same-week controls \\
+This study & CPU requests & Week ahead & One closed report & Class prior; peer reports as controls & Yes & Same-week controls \\
 \bottomrule
 \end{tabular}
 \end{table*}
-
-Gupta and Kallus combine each problem's empirical distribution with an
-anchor distribution in Shrunken-SAA~\cite{gupta2022pooling}. Applied to
-weekly vectors of policy scores, the mixture produces E's weighted cost
-estimate. We perform the same arithmetic on shortfall frequency before
-choosing a feasible policy. The fixed pseudo-count, constrained grid and
-adjacent test week are design choices for this deployment question. The
-pooling analysis supplies no performance guarantee for these choices.
-
-Resource Central draws on the fleet and the tenant subscription to
-predict properties of incoming VMs~\cite{cortez2017resourcecentral}.
-Quasar combines fleet knowledge with brief target profiling to infer needs
-and interference sensitivity~\cite{delimitrou2014quasar}. These systems
-motivate strong cold-start controls. A recurring job's previous execution
-can carry information that an unrelated peer of similar size lacks, which
-makes donor support and family identity part of the comparison.
-
-AWARE uses reinforcement learning to transfer an autoscaling policy to new
-workloads~\cite{qiu2023aware}. Its reported $5.5\times$ speedup over a
-transfer-learning baseline measures generic policy adaptation. The study
-does not establish that speedup specifically for vertical scaling.
-
-Theta-Scan chooses recurrent periods using held-out errors and measures
-both frequency and integrated degree of provisioning errors~\cite{berral2021thetascan}.
-ROS uses a previous week of demand to predict next-day VM reservations
-and responds to unexpected changes~\cite{shi2022ros}. We freeze a full
-week of block requests before scoring it. CaaSPER measures throttling and
-performance as database capacity is resized~\cite{pavlenko2024caasper}.
-That deployment evidence motivates our separate test of whether changing
-CPU shares at a block boundary affects service under identical arrivals.

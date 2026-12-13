@@ -100,12 +100,34 @@ The locked E-class rule ran on cell b once, unchanged, through the published ext
 | Harm gates | passed |
 | Primary criterion (at least 10%) | not met |
 | Leave the largest job out | +0.47% |
-| E vs the original requests (descriptive) | 39.6% less reservation, 95% interval 32.5% to 48.9% |
-| E vs VPA-style (descriptive) | −16.8%, 95% interval −24.8% to −9.9% |
+| E (the grid selector, not E-class) vs the original requests (descriptive) | 39.6% less reservation, 95% interval 32.5% to 48.9% |
+| E (the grid selector, not E-class) vs VPA-style (descriptive) | −16.8%, 95% interval −24.8% to −9.9% |
 
 The rule transferred as cell a predicted: harm-safe and indistinguishable in practice from Autopilot-style (cell a:
-−0.07%, interval −1.29% to +0.84%), far below the 10% target. Against the original requests it saves much more on
-cell b than on cell a (about 22%).
+−0.07%, interval −1.29% to +0.84%), far below the 10% target. The replay report's descriptive rows
+above are for E, the grid selector; for the locked rule E-class see the next section.
+
+## Request contrasts for the locked rule (2026-12-13)
+
+The replay reports' descriptive "vs Request" and "vs VPA-style" rows (stats.report, `industry`) use method E, the
+twelve-schedule grid selector, not the locked E-class. Earlier summaries quoted them as the saving of the locked
+rule (cell a "about 22%", cell b 39.6%). That was wrong. Recomputed with stats.compare unchanged on the same closed
+ledgers (amended_eval.load, issue week 3, matured scores, 10,000 draws, seed 20261124) at code revision 8e2a760:
+
+| Reservation reduction (95% interval) | Cell a (2,402 jobs) | Cell b (1,515 jobs) |
+|---|---|---|
+| E-class vs Request | 25.2% [5.3, 42.9] | 40.1% [33.5, 49.0] |
+| Autopilot-style vs Request | 25.3% [5.3, 42.9] | 39.8% [33.3, 48.8] |
+| E (grid selector) vs Request | 21.6% [3.3, 40.7] | 39.6% [32.5, 48.9] |
+| E-class vs Autopilot-style (reproduction check) | −0.07% [−1.27, 0.88] | +0.40% [0.19, 0.69] |
+| E-class vs VPA-style | −27.4% [−37.2, −20.6] | −15.9% [−22.3, −10.8] |
+
+The E and E-class vs Autopilot-style rows reproduce the recorded results exactly. Weekly Autopilot-style
+adaptation captures nearly all of the saving against Request, and E-class adds almost nothing on top. Inputs:
+`results/cpu/dev-eclass-a3/ledger.ndjson` (sha256 805a9ef6e38628b7…) and `results/cpu/dev-transfer-b/ledger.ndjson`
+(bbcd77f6356d6f86…). Output: `results/cpu/request-contrast-ab/request-contrast.json` (sha256 f720063f…), with the
+script and log. Codex (`.state/codex/c-space.out`, item 3) asked for these two rows to be added to the amended
+evaluator's descriptive section before the freeze.
 
 ## Final CPU tuning round on cells a and b (2026-12-12 to 2026-12-13)
 

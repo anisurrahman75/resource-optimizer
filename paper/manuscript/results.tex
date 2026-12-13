@@ -1,216 +1,106 @@
-\section{Results}
-All policy outcomes are \pending{}. Table~\ref{tab:funnel} records the
-population before comparing policies. Table~\ref{tab:pilot} separates the
-pilot decision from the held-out tests in Table~\ref{tab:primary}.
-Figure~\ref{fig:cells} locates the fleet estimate within its cell effects.
-Tables~\ref{tab:methods} and~\ref{tab:sensitivity} distinguish changes in
-policy choice from changes in exposure or donor support. Figure~\ref{fig:equiv} gives the tracker equivalence criterion. The service
-endpoints in Table~\ref{tab:lab} require physical replay.
-The supplementary tuning log will list all development trials, their
-search and check estimates, and the rationale for the frozen choice:
-\todo{tuning log and selected configuration}. Combined costs for
-$\rho=0.25,0.5,1,2$, including the headline at $0.5$: \todo{result}.
-For the OOM proxy, report eligible, excluded and event counts for the
-high and below-assignment groups, both event fractions and their
-difference: \todo{result}. For the cache sensitivity, report invalid or
-missing windows, measured duration, coverage, unmatched jobs and paired
-changes in reservation and shortfall: \todo{result}.
+\section{Confirmatory Results}\label{sec:results}
+All confirmatory outcomes on cells d--h are \pending{}; they will be
+opened once, after the dated freeze, and reported as observed.
+Table~\ref{tab:funnel} describes the population before any policy is
+scored. Table~\ref{tab:primary} gives the ordered decisions,
+Table~\ref{tab:descriptive} the descriptive comparisons led by Request,
+and Table~\ref{tab:cells} the per-cell denominators.
+Disposition of the 10\% target: \pending{}.
 
 \begin{table*}[t]
-\caption{Legacy CPU event-only eligibility diagnostics by cell. The day-7 issue is a
-separate lookback. The day-14 issue, day-21 close and day-28 survival form
-the sequential funnel. Scaling and priority each partition the day-21
-reports. The scaling-change row overlaps the mode counts.}\label{tab:funnel}
+\caption{Event-only CPU eligibility diagnostics by cell. The day-7 issue
+is a separate lookback; the day-14 issue, day-21 close and day-28 survival
+form the sequential funnel. Running intervals give upper bounds until
+measured usage is joined and the 90\% coverage rule applied. Scaling mode
+and priority each partition the day-21 reports; the scaling-change row
+overlaps the mode counts. The d--h funnels are being regenerated
+(events only): \todo{refresh table after regeneration}.}\label{tab:funnel}
 \centering\footnotesize
 \input{.build/funnel.tex}
 \end{table*}
 
-The offline funnel substitutes event-defined running time for usage:
-history requires some running time on each lookback day, and a report
-can close with any running time in the outcome week. These counts bound
-the candidate population from above. Measured coverage, positive lookback
-p95, paired exposure and resource-specific integrals are \pending{}. We will replace
-the proxies after joining usage and applying the 90\% coverage rule.
-
-The latest recorded scaling mode through day~21 identifies the source of
-the historical request. OFF supplies a human-set baseline. CONSTRAINED
-and FULLY AUTOMATED supply observed Autopilot comparators, respectively
-with and without user bounds. UNKNOWN stays separate. The priority bands
-follow the August 2020 correction to the format report~\cite{wilkes2020trace}.
-These counts describe the comparison population before policy scoring.
-
 \begin{table*}[t]
-\caption{Extraction reconciliation. Record exclusions per cell in the released funnel. The pilot audit traces a migration from event records through the joined usage intervals.}\label{tab:audit}
-\centering\small
-\begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}cc@{}}\toprule
-Input audit & Count & Time affected (h) \\ \midrule
-Unknown running state & \pending{} & \pending{} \\
-Heterogeneous / unknown initial request & \pending{} & \pending{} \\
-Duplicate rows / conflicting overlaps & \pending{} & \pending{} \\
-Nonstandard windows / invalid resource usage & \pending{} & \pending{} \\
-Machine or episode mismatch & \pending{} & \pending{} \\
-Insufficient coverage / missing day & \pending{} & \pending{} \\
-Joined time before / after reconciliation & \pending{} & \pending{} \\
-\bottomrule\end{tabular*}
-\end{table*}
-
-\begin{table*}[t]
-\caption{Isolated pilot decision. For switch rates the denominator is eligible updated jobs. The pilot includes even-ID development and odd-ID evaluation jobs. The precision row reports per-resource minimum detectable reduction in reservation and attainable widths for the three harm bounds. Check cold-start equality separately in confirmation.}\label{tab:pilot}
-\centering\small
-\begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}c@{}}\toprule
-Cell-a diagnostic & Value \\ \midrule
-Development / evaluation jobs and exposure & \pending{} \\
-Feasibility crossings / cost-rank reversals & \pending{} \\
-Selector fallbacks / distinct rounded schedules & \pending{} \\
-E vs. P: policy / schedule switch fractions & \pending{} \\
-E vs. refresh: policy / schedule switch fractions & \pending{} \\
-E vs. matched: policy / schedule switch fractions & \pending{} \\
-Paired reduction / frequency / volume / changes & \pending{} \\
-Detectable reservation reduction / harm precision & \pending{} \\
-Largest-job contribution / donor reuse and distance & \pending{} \\
-Cold-start policy / schedule mismatches & \pending{} \\
-Dated freeze or scope revision & \pending{} \\
-\bottomrule\end{tabular*}
-\end{table*}
-
-\begin{table*}[t]
-\caption{Ordered tests after one report, days 21--28. Resource-specific reservation entries are percent reduction with a two-sided 95\% interval. Each harm entry gives the estimate and one-sided upper 95\% bound. Frequency is in percentage points, volume in normalized resource-unit-hours per observed instance-hour and changes per collection-week. Both E versus P rows require a 5\% point reduction. Frequency margins are 1 point for CPU and 0.2 points for memory. Every row requires a positive lower bound on the reduction. After a failed or inconclusive gate, later decisions are \texttt{not\_reached}.}\label{tab:primary}
+\caption{Ordered confirmatory decisions for E-class at \(k=1\), days
+21--28, cells d--h. Reduction is the equal-cell percent reduction in
+reserved CPU-unit-hours with a two-sided 95\% interval. Each harm entry
+gives the estimate and the one-sided upper 95\% bound: frequency in
+percentage points (limit 1), volume as \(W_E-1.10W_Y\) in CPU-unit-hours
+per observed instance-hour (limit 0), and resize epochs per job-week
+(limit 1). The Autopilot-style row also requires a point reduction of at
+least 10\%. After the first contrast that does not pass, later ones are
+\texttt{not\_reached}.}\label{tab:primary}
+% source: research/design/amendment-autopilot-primary.md#success-criteria-replace-2-success-e-versus-p-for-the-primary-test and #testing-sequence-replaces-8-items-12-and-the-earlier-cpu-and-memory-sequence
 \centering\small
 \begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}cccccc@{}}\toprule
-Resource, E versus & Reduction [CI] & $100(F_E-F_Y)$ & $W_E-1.10W_Y$ & $M_E-M_Y$ & Undefined draws & Joint gate \\ \midrule
-CPU, P & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Memory, P & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-CPU, pooled-refresh & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-CPU, matched-other & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Memory, pooled-refresh & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Memory, matched-other & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-\bottomrule\end{tabular*}
-\par\smallskip
-\begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}cccc@{}}\toprule
-Method (per resource) & Achieved frequency & Standardized volume & Mean changes & Conditional p95 shortfall \\ \midrule
-E & \pending{} & \pending{} & \pending{} & \pending{} \\
-P & \pending{} & \pending{} & \pending{} & \pending{} \\
-Pooled-refresh & \pending{} & \pending{} & \pending{} & \pending{} \\
-Matched-other & \pending{} & \pending{} & \pending{} & \pending{} \\
+E-class versus & Reduction [CI] & $100(F_E-F_Y)$ & $W_E-1.10W_Y$ & $M_E-M_Y$ & Undefined draws & Decision \\ \midrule
+1. Autopilot-style (primary, $\geq$10\%) & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
+2. Pooled-refresh & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
+3. Matched-other & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
+Per-instance Autopilot-style & \multicolumn{6}{c}{\texttt{not\_applicable} (E-class issues one shared level)} \\
+Memory & \multicolumn{6}{c}{\texttt{not\_applicable} (deferred to a separate study)} \\
 \bottomrule\end{tabular*}
 \end{table*}
 
 \begin{table*}[t]
-\caption{Paired denominators and integrated totals by confirmatory cell, reported separately for CPU and memory. Each reservation and shortfall volume entry will list E, P, pooled-refresh and matched-other in that order. Publish undefined-draw counts by comparator and cell.}\label{tab:cells}
+\caption{Descriptive comparisons on the same paired exposure, cells
+d--h, days 21--28. Request carries the original request forward and is a
+baseline, not a test. Library rows are E-class's four fixed variants,
+shown as frontier points. Harm columns are differences from the row's
+comparator.}\label{tab:descriptive}
+\centering\small
+\begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}ccccc@{}}\toprule
+Method vs.\ comparator & Reduction [CI] & Frequency (pt) & Volume & Changes & Achieved frequency \\ \midrule
+E-class vs.\ Request & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
+Autopilot-style vs.\ Request & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
+E-class vs.\ P & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
+E-class vs.\ VPA-style & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
+E-class vs.\ static p95 / p99 & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
+Library variants vs.\ Autopilot-style & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
+\bottomrule\end{tabular*}
+\end{table*}
+
+\begin{table*}[t]
+\caption{Paired denominators and totals by confirmatory cell. Reserved
+CPU-unit-hours and shortfall volume list E-class, Autopilot-style and
+Request in that order.}\label{tab:cells}
 \centering\small
 \begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}cccccc@{}}\toprule
-Cell & Jobs & Observed hours & Exposure share & Reserved (unit-h) & Shortfall (unit-h) & Undefined draws \\ \midrule
+Cell & Jobs & Observed hours & Exposure share & Reserved (unit-h) & Shortfall (unit-h) & Reduction vs.\ Autopilot-style \\ \midrule
 d & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
 e & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
 f & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
 g & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
 h & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
+Leave-one-cell-out range & \multicolumn{6}{c}{\pending{}} \\
 \bottomrule\end{tabular*}
 \end{table*}
 
 \begin{figure}[t]
 \centering\small
-\input{.build/cells.tex}
-\caption{Reduction in reserved CPU-hours for E relative to P in each confirmatory cell
-and under two weighting rules. Reference lines mark zero and the 5\%
-point target.}\label{fig:cells}
-\Description{Cell and aggregate reserved CPU-hour reductions, pending confirmation.}
+\fbox{\parbox{.9\linewidth}{\centering Reduction of E-class against
+Autopilot-style per cell and equal-cell, with reference lines at 0 and
+10\%: \pending{}.}}
+% The figure script figures/cells.py still plots E versus P with a 5% line.
+\todo{update figures/cells.py to E-class versus Autopilot-style and the 10\% line, then restore \texttt{\textbackslash input\{.build/cells.tex\}}.}
+\caption{Reduction in reserved CPU-unit-hours, E-class against
+Autopilot-style, by confirmatory cell and pooled with equal cell
+weights.}\label{fig:cells}
+\Description{Per-cell and pooled reductions against Autopilot-style, pending confirmation.}
 \end{figure}
-\begin{table*}[t]
-\caption{Secondary comparisons on common exposure. Effects are paired with 95\% intervals. For equivalence, the reserved CPU-hour statistic is the difference in reductions relative to P, in points. Report direct harm bounds in each indicated direction. All external methods and O are descriptive.}\label{tab:methods}
-\centering\small
-\begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}ccccc@{}}\toprule
-Method or contrast & CPU-hour reduction & Frequency & Volume & Changes & p95 shortfall \\ \midrule
-E vs. last-week winner & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Q-grid vs. E-fixedK & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-E-fixedK vs. E & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Q-cont vs. Q-grid & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Q-grid vs. E (equivalence) & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-E vs. Q-grid (reverse harms) & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-E vs. related execution & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-E vs. three-peer pool & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Related execution vs. P & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Three-peer pool vs. P & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Same-hour repeat vs. P & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Static p95 vs. P & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Static p99 vs. P & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-VPA-style vs. P & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Autopilot-style vs. P & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Hindsight O vs. P & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-\bottomrule\end{tabular*}
-\par\smallskip
-\begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}cccccc@{}}\toprule
-Donor rule & Supported / total & Age & Distance & Reuse & Donors used & Fallbacks \\ \midrule
-Matched-other & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Related execution & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Three-peer pool & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-\bottomrule\end{tabular*}
-\end{table*}
-
-\begin{table*}[t]
-\caption{Sensitivity estimates. Report paired exposure, reduction and harm contrasts against each applicable primary comparator, with interval endpoints. Close-time scores use the primary cohort and report excluded duration. Family resampling retains whole connected groups. The transfer row is exploratory.}\label{tab:sensitivity}
-\centering\small
-\begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}ccccc@{}}\toprule
-Analysis & Paired hours & Reduction & Freq. diff. & Volume contrast & Change diff. \\ \midrule
-Close-time only & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Fully observed hours & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Coverage threshold & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Include shorter valid windows & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Common Pacific calendar & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Omit largest prior-exposure decile & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Alternative scale & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Vertical-scaling strata (including unknown) & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Second-nearest unrelated donor & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Supported targets & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Same-week related donors & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Family bootstrap & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Shortfall target sweep & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Change cost sweep & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Cross-cell transfer at zero, one and two reports & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-\bottomrule\end{tabular*}
-\par\smallskip
-\begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}ccc@{}}\toprule
-Outcome timing on paired jobs & E vs. P & E vs. refresh & E vs. matched \\ \midrule
-Excluded instance-time (h) & \pending{} & \pending{} & \pending{} \\
-Matured reduction [CI] & \pending{} & \pending{} & \pending{} \\
-Close-time reduction [CI] & \pending{} & \pending{} & \pending{} \\
-Close-time frequency / volume / change bounds & \pending{} & \pending{} & \pending{} \\
-\bottomrule\end{tabular*}
-\end{table*}
-
-\begin{table*}[t]
-\caption{Matched Kubernetes service replay. Repeat each row in randomized order within each repetition under the same offered load. Report run-level outcomes and paired differences. Throughput counts completions per wall second, latency is p99 in ms, and errors are per offered request. Resize delay is p95 wall seconds from request to observed effect. Preserve failed and unresolved attempts in their denominators.}\label{tab:lab}
-\centering\small
-\begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}ccccc@{}}\toprule
-Schedule and arm & Offered/s & Throughput & p99 (ms) & Error rate & Throttle (s) \\ \midrule
-P, request only & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Q-grid, request only & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-E, request only & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-P, limit = request & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Q-grid, limit = request & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-E, limit = request & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-\bottomrule\end{tabular*}
-\par\smallskip
-\begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}ccccc@{}}\toprule
-Schedule and arm & Attempts & Failed / unresolved & Delay (s) & Max. block fraction & Dispatch lag (s) \\ \midrule
-P, request only & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Q-grid, request only & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-E, request only & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-P, limit = request & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Q-grid, limit = request & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-E, limit = request & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Paired differences, request only & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Paired differences, limit = request & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-\bottomrule\end{tabular*}
-\end{table*}
-
 
 \begin{figure}[t]
 \centering\small
-\input{.build/equivalence.tex}
-\caption{Q-grid minus E in percentage points of reserved CPU-hour reduction
-relative to P. The equivalence band spans $-2$ to $+2$ points. The
-interval must fit within the band and direct harm bounds in
-Table~\ref{tab:methods} must pass in both directions.}\label{fig:equiv}
-\Description{Interval for the paired reserved CPU-hour contrast against the equivalence band.}
+\fbox{\parbox{.9\linewidth}{\centering Reservation--shortfall frontier
+for operating points fixed before the freeze, with an Autopilot-style
+margin sweep as reference: \pending{}.}}
+\caption{Reserved CPU-unit-hours against shortfall frequency and volume,
+cells d--h. Descriptive.}\label{fig:frontier}
+\Description{Frontier of reservation versus shortfall, pending confirmation.}
 \end{figure}
+
+\paragraph{Concentration and sensitivity.} The 20 largest jobs'
+contributions to saving and to shortfall volume, the family-cluster
+bootstrap and the leave-largest-job result: \pending{}. Close-time-only
+scores with excluded duration, fully observed hours, the vertical-scaling
+strata (including unknown) and alloc members as a separate stratum:
+\pending{}.

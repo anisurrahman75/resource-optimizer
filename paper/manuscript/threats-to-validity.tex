@@ -1,68 +1,60 @@
 \section{Threats to Validity}
+\paragraph{How faithful is the Autopilot-style comparator?}
+It adapts one published serving rule to five-minute trace means and a
+weekly cadence (Section~\ref{sec:method}). Production Autopilot uses
+finer histograms, different rules for batch jobs, size-dependent
+headroom, continuous updates and an ML
+recommender~\cite{rzadca2020autopilot}. A stronger or weaker reference
+would move both comparisons. We never tuned the reference to favour
+E-class, and we list every deviation.
+
+\paragraph{Development reuse.} Cell~a was inspected many times, and cells
+b and c were used for transfer checks after E-class was locked. Their
+numbers are development evidence. Only d--h, opened once after a dated,
+hashed freeze, support a confirmatory claim. The development record lists
+every configuration tried, including the failed predictor.
+
 \paragraph{Which jobs and hours are visible?}
-The May 2019 Borg trace favors long-running jobs in this study. A job must
-supply a lookback, close a report and survive the post-update week to
-contribute a paired outcome. Requiring a common initial request also
-excludes jobs whose running replicas have different requests. We will
-report the jobs and resource-specific exposure lost at each step. Five-minute CPU means
-smooth short bursts, and gaps around eviction or migration can hide a
-shortfall entirely. We will reconcile running and observed duration and
-repeat the frequency analysis on fully observed hours. The close-time sensitivity measures the effect
-of observations arriving across the weekly boundary. Both scoring clocks
-remain subject to gaps that never mature into valid measurements. A common request
-can cover the median replica while a busy replica repeatedly exceeds it,
-so the analysis scores shortfall on each observed instance.
-
-The 31-day window left-censors jobs present at time zero and right-censors
-jobs without a recorded terminal event. A span between finite events can
-therefore be much shorter than the job's lifetime. After seven warm-up days,
-only three complete evaluation weeks fit. We use right-open 24-hour day
-blocks from 00:00 PDT on May 1 for every cell. These cut through local civil
-days at different hours. Local calendar features and the common-PDT
-sensitivity use the same issue and block boundaries.
-
-Alloc-instance usage already includes its children. The primary cohort excludes nested tasks. A separate sensitivity can include their task records while excluding aggregate alloc records to avoid double counting. For prior executions we pool by cell, user and logical name.
-We never join hashes across cells because their cross-cell scope is
-undocumented. A logical name can merge distinct programs or split repeated runs.
-
-The public Parquet objects date from an undocumented April 2023 re-export.
-MD5 verifies transfer integrity. A comparison of unfiltered event row counts
-and key-column hashes against the released JSON for one cell is \pending{}.
+A job must supply a lookback, close a report and survive the scored week
+with a common known initial request, which favours long-running jobs. We
+report exclusions at each step. Five-minute means smooth short bursts,
+and gaps around eviction or migration can hide a shortfall. We repeat the
+frequency analysis on fully observed hours and score late-arriving
+measurements separately. The 31-day window censors jobs at both ends.
+Alloc members are excluded from the primary cohort and reported as a
+stratum.
 
 \paragraph{What does a shortfall measure?}
-Borg requests generally acted as runtime limits, with occasional bursting~\cite{wilkes2020trace}.
-For a candidate below the historical limit, usage measured above the
-candidate is a lower bound on excess demand. For a candidate above the
-limit, a job that used all its allocation may have had more work queued.
-The trace cannot recover that demand or the throughput a higher request
-would have delivered. We will stratify by the recorded vertical-scaling
-setting and retain jobs with unknown settings as a separate group.
+Borg requests generally acted as runtime limits, with occasional
+bursting~\cite{wilkes2020trace}. Usage above a lower candidate request is
+a lower bound on excess demand. Demand suppressed above the historical
+limit is unobserved, so the replay cannot show the benefit of raising a
+request. Reservation arithmetic is observable in both directions; service
+impact is not. We stratify by the recorded vertical-scaling mode. This
+paper measures no latency, throughput or throttling; a matched service
+replay would be needed for that.
 
-\paragraph{Units and economic interpretation.}
-The trace supplies neither physical cores per normalized CPU unit nor
-linked arrivals, latency or bills. The cores-per-unit factor in the lab
-affects contention and millicore rounding. At fixed node capacity, a
-smaller request can free CPU for another pod while billed node-hours
-stay constant.
+\paragraph{Five cells and one week.}
+The estimand weights five cells equally over one post-update week. A few
+large jobs can dominate a cell: in development the 20 largest jobs carried
+most of each hindsight ceiling (Section~\ref{sec:ceilings}). A fleet-wide
+shock would affect all cells at once. The bootstrap resamples jobs within
+cells, conditional on the fitted rules and the week. We report per-cell
+estimates, the leave-one-cell-out range, a family-cluster bootstrap and a
+leave-largest-job sensitivity. Transfer to other weeks, clusters or
+Kubernetes deployments needs other data.
 
-\paragraph{Five cells and one post-update week.}
-The estimand gives equal weight to the five held-out cells during the
-same calendar week. A few large collections can dominate one cell's
-reserved CPU-hours, and a fleet-wide load spike can affect all five cells at once.
-We will report cell estimates, the leave-one-cell-out range and sensitivity
-to removing the largest collections. The paired bootstrap resamples jobs
-within each cell, conditional on the fitted rules, donors and realized
-week. Family resampling and alternative nearby donors probe dependence
-from related jobs and reused matches. Persistence across weeks and transfer
-to new cells require observations from additional weeks and environments.
+\paragraph{Units and cost.}
+The trace normalizes CPU and supplies no physical cores per unit or bills.
+Reserved CPU-unit-hours measure capacity set aside, not money; at fixed
+node capacity a smaller request may free CPU without changing billed
+node-hours.
 
-\paragraph{What can the lab reproduce?}
-The replay puts one CPU-bound HTTP pod under fixed contention and holds
-offered arrivals constant across schedules. The request-only arm exercises
-CPU sharing, while setting the limit equal to the request also permits
-quota throttling. We will randomize run order and record failed resizes
-and requested-to-effective delays. With time compression, a delay can
-consume much of a scheduled block, so we will report that fraction with
-service outcomes. These runs measure this service on the chosen host.
-Replica imbalance, changing co-tenants and clients that back off under
-load would require different deployment experiments.
+\paragraph{Memory.}
+This paper covers CPU only. Memory requests may leave more headroom, since
+they often far exceed use, but
+% source: research/design/beating-autopilot-plan.md#memory-track-deferred
+memory shortfalls have different consequences and need their own audit
+and harm bounds. Memory is a separately registered follow-up study, and
+its outcomes on d--h stay sealed until that study is frozen.
+% source: research/design/publication-roadmap.md#decisions

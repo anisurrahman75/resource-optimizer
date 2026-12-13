@@ -1,37 +1,65 @@
 \section{Introduction}
-A weekly report shows that a job exceeded its CPU request on several
-afternoons. At review, the operator must choose which requests to apply to
-its replicas next week. A higher afternoon request covers more of the
-observed load but reserves CPU on quiet days as well. A finer schedule
-can follow the peaks at the cost of more request changes. The report lets
-the operator compare these choices before committing to a week of changes.
+A CPU request decides how much of a node a scheduler sets aside for a
+container~\cite{k8sresources}. Requests are often set once, when a job is
+deployed, and then left alone. A common remedy is a weekly review: the
+operator looks at last week's usage and issues new requests for the next
+seven days. This paper asks two plain questions about that review on a
+large production trace. How much CPU does a weekly update save compared
+with leaving the original request in place? And how much can a learned
+rule add on top of a strong weekly recommender?
 
-\emph{After one completed report, does using the job's own outcomes reduce
-next-week CPU and memory reservations within limits on shortfall and request changes?
-Would equally recent feedback from other jobs yield the same benefit?}
+We answer both with a paired replay of the public 2019 Borg
+trace~\cite{tirmazi2020borg,wilkes2020trace}. Every method sees the same
+seven days of history, issues one request per job for the next 168 hours,
+and is scored on the same observed usage. We measure reserved
+CPU-unit-hours together with three harms: how often usage exceeded the
+request, by how much, and how many request changes the operator would
+enact. We name the comparators explicitly:
+\emph{Request} carries each job's original Borg request forward;
+\emph{Autopilot-style} is a weekly adaptation of the moving-window
+recommender of Autopilot~\cite{rzadca2020autopilot}; and \emph{E-class}
+is our locked rule, which keeps the Autopilot-style level unless a class
+prior and the job's own last weekly report both favour a cheaper variant.
 
-Every primary selector sees the target's latest week of measurements for its resource and uses
-the same forecaster. What varies is whose record of past sizing decisions
-determines the rule applied to that forecast. Autopilot already scores
-alternative resource limits from job history~\cite{rzadca2020autopilot}.
-We study the value of retaining a job's own decision record at the first
-review where the operator could use it.
+The development evidence gives a clear and uneven picture.
+Against Request, weekly Autopilot-style updates reserved 25.3\% less
+CPU on cell~a and 39.8\% less on cell~b; E-class reserved 25.2\% and
+40.1\% less.
+% source: research/design/development-record.md#request-contrasts-for-the-locked-rule-2026-12-13
+Against Autopilot-style, E-class's saving was $-0.07\%$ on cell~a (it
+reserved slightly more) and $0.40\%$ on cell~b, inside all three harm
+bounds on cell~b.
+% source: research/design/development-record.md#cell-a-cpu-2026-12-05 (acceptance: -0.07% [-1.27, +0.88]) and #cell-b-transfer-cpu-2026-12-12 (+0.40% [+0.19, +0.69])
+Most of the saving therefore comes from updating at all, and a strong
+weekly recommender already captures it. The gain from learning on top of
+it is a fraction of a percent. In hindsight, a richer weekly choice
+could have saved 12.33\% (cell~a) and 14.79\% (cell~b) relative to
+Autopilot-style.
+% source: research/design/development-record.md#final-cpu-tuning-round-on-cells-a-and-b-2026-12-12-to-2026-12-13
+These ceilings use knowledge of the outcome week. A bounded predictor
+built to reach them at issue time failed its pre-declared harm bounds in
+every cell and stage. We report them as opportunity, not as results.
 
-We contribute a decision rule and two experiments.
+The confirmatory test was set before the confirmatory data were opened.
+It asks whether E-class reserves at least 10\% less CPU than
+Autopilot-style, with a 95\% interval above zero and no more shortfall
+frequency, shortfall volume or changes than three fixed bounds allow.
+% source: research/design/amendment-autopilot-primary.md#success-criteria-replace-2-success-e-versus-p-for-the-primary-test
+The development results predict that it will not pass. We keep it as the
+primary test because 10\% is the smallest saving over a production
+recommender we consider worth claiming, and we report its outcome
+whatever it is.
+
+This paper contributes:
 \begin{itemize}
-\item A weekly decision rule archives twelve candidate schedules per resource before
-their outcomes are known. At review it combines each candidate's observed
-cost and shortfall frequency with fleet estimates to select the next
-schedule.
-\item A paired trace protocol starts each job under the same fleet-selected
-rule per resource. The first two tests compare the own-report update with
-that fixed rule for CPU and then memory. Subsequent tests substitute
-same-week peer feedback, first for CPU and then for memory. Both peer
-comparisons must pass to support personalization for that resource.
-\item A matched Kubernetes replay design tests the service consequences of
-enacting the schedules. Identical offered arrivals under two CPU-limit
-settings allow throughput, tail latency and resize delays to be measured
-alongside reserved CPU-hours.
+\item a paired weekly replay protocol for CPU rightsizing on Borg, with
+named comparators, three harm bounds, and a test order, evaluator and
+code frozen and hashed before five sealed cells are opened
+(Sections~\ref{sec:method}--\ref{sec:design});
+\item a dated development record that separates the saving of a weekly
+update over Request from the gain over Autopilot-style, measures how
+much hindsight could add, and reports a failed attempt to predict it
+(Section~\ref{sec:development});
+\item the confirmatory result on cells d--h: \pending{}
+(Section~\ref{sec:results}).
 \end{itemize}
-The eligibility audit, confirmatory trace estimates and service measurements
-remain pending.

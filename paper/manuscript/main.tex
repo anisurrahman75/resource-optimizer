@@ -9,48 +9,63 @@
 \settopmatter{printacmref=false}
 \raggedbottom
 \acmConference[Middleware '27]{Middleware 2027, Experimentation and Deployment Track}{2027}{}
-\title{History-Aware CPU and Memory Cost Optimization for Cloud Workloads}
+% Title and alternatives: paper/title-recommendations.md
+\title{How Much CPU Can One Weekly Report Save? A Trace Replay of Rightsizing in Borg}
 \author{Anonymous Author(s)}
 \begin{document}
 \begin{abstract}
-At weekly review, an operator can use one completed workload report to
-choose CPU and memory requests for the next seven days. Each resource has
-twelve candidate schedules archived before the week begins. CPU schedules
-follow daily blocks. Memory schedules apply headroom to a weekly forecast
-of window peaks. The selector combines each schedule's observed cost and
-shortfall frequency with fleet estimates. We ask whether this update reduces
-reserved resource-unit-hours within limits on shortfall and request changes.
-We test the fixed fleet rule first for CPU and then for memory in five
-held-out Borg cells. Subsequent comparisons use a refreshed fleet rule and
-a matched unrelated job to test the value of the target's own report.
-Relative prices translate paired reservations into a descriptive combined cost.
+Many operators review CPU requests once a week. We measure what that
+weekly update is worth in a paired replay of the public 2019 Borg trace.
+Each method issues one CPU request per job for the next week. We score
+reserved CPU-unit-hours, shortfall frequency, shortfall volume and
+request changes on the usage the trace observed. We report two
+comparisons. The first is against carrying each job's original request
+forward. On two development cells, a weekly Autopilot-style update
+reserved 25\% and 40\% less CPU than that baseline.
+% source: research/design/development-record.md#request-contrasts-for-the-locked-rule-2026-12-13 (25.3% a, 39.8% b)
+The second is against a weekly adaptation of Autopilot's moving-window
+recommender. Our locked rule keeps the Autopilot-style level unless a
+class prior and the job's last weekly report both favour a cheaper
+variant. On the same cells its saving over Autopilot-style was
+$-0.07\%$ and $0.40\%$, so in practice it matched Autopilot-style.
+% source: research/design/development-record.md#cell-a-cpu-2026-12-05 (acceptance) and #cell-b-transfer-cpu-2026-12-12
+In hindsight, a wider menu with selective daily profiles could have
+saved 12--15\% within the harm bounds.
+% source: research/design/development-record.md#final-cpu-tuning-round-on-cells-a-and-b-2026-12-12-to-2026-12-13 (12.33% a, 14.79% b)
+A predictor that chose from that menu at issue time failed the harm
+bounds, so we report the gap as unrealised opportunity. The confirmatory
+test asks whether the locked rule saves at least 10\% against
+Autopilot-style within three harm bounds. Its order, margins and code
+are frozen and hashed before five sealed cells are opened. Its result
+is \pending{}.
 \end{abstract}
 \ccsdesc[500]{Computer systems organization~Cloud computing}
 \ccsdesc[300]{General and reference~Evaluation}
-\keywords{CPU and memory requests, vertical autoscaling, trace replay, data pooling}
+\keywords{CPU requests, vertical autoscaling, rightsizing, trace replay, Borg}
 \maketitle
 \input{introduction}
-\input{background-and-motivation}
 \input{problem-statement}
 \input{method}
 \input{experimental-design}
+\input{development}
 \input{results}
 \input{threats-to-validity}
 \input{related-work}
 \input{conclusion}
 \input{artifact}
 \section{Ethical Considerations}
-The study uses the public ClusterData2019 trace. Matching repeated jobs
-requires within-cell user and job identifiers. We use them only to group
-executions and exclude related donors. We will report aggregate outcomes
-and use synthetic identifiers in worked examples. The planned service
-replay applies request changes to a local test workload.
-\section{AI-Use Disclosure}
-\todo{Author to complete the disclosure before submission.}
+The study uses the public ClusterData2019 trace. The matched-other control
+groups related executions by within-cell user and job identifiers. We use
+them only to exclude related donors, report aggregate outcomes and use
+synthetic identifiers in worked examples.
 \clearpage
 \bibliographystyle{ACM-Reference-Format}
 \begingroup
 \catcode`\_=12
 \bibliography{references}
 \endgroup
+% Required by the Middleware 2027 call: placed after the bibliography.
+% source: research/design/publication-roadmap.md#venues-checked-2026-12-13
+\section*{Generative AI Usage}
+\todo{final disclosure of generative AI use, to be written by the authors.}
 \end{document}

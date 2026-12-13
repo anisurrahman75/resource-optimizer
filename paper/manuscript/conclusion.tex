@@ -1,9 +1,19 @@
 \section{Conclusion}
-The first closed report lets an operator compare twelve sizing decisions on
-the same observed workload. The two primary tests ask whether using that
-report reduces next-week reservation by at least 5\% within each resource's
-harm limits. Only subsequent comparisons with equally recent peer reports
-can support a personalization claim. The six ordered decisions concern one
-post-update week in five cells. Memory peaks measure exposure to a request
-shortfall. The terminal-event analysis describes risk under recorded assignments,
-and the matched CPU service replay requires separate measurements.
+A weekly CPU review pays off mainly because it replaces requests that
+were never revisited. In development, weekly Autopilot-style updates
+reserved 25\% and 40\% less CPU than carrying the original request forward.
+% source: research/design/development-record.md#request-contrasts-for-the-locked-rule-2026-12-13 A weekly
+Autopilot-style recommender already captures nearly all of that: our
+locked learned rule's further saving was $-0.07\%$ and $0.40\%$ on the same cells.
+% source: research/design/development-record.md#cell-a-cpu-2026-12-05 and #cell-b-transfer-cpu-2026-12-12
+Hindsight shows 12--15\% more that a richer weekly choice could release,
+but we found no issue-time signal that predicts it.
+% source: research/design/development-record.md#final-cpu-tuning-round-on-cells-a-and-b-2026-12-12-to-2026-12-13
+The confirmatory test of a 10\% saving over Autopilot-style on five
+sealed cells is \pending{}; it is reported as frozen, whatever it shows.
+
+Two follow-ups stay outside this paper. Memory rightsizing is a
+separately registered study with its own harm bounds. Recovering the
+hindsight headroom needs information that predicts which jobs benefit
+from a daily profile or a lower margin, and a service replay to check
+that the released CPU does not cost latency.
