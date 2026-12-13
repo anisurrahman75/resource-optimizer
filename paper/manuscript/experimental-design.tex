@@ -82,16 +82,16 @@ to decide any criterion makes the result inconclusive, which counts as
 not passed.
 % source: research/design/amendment-autopilot-primary.md#success-criteria-replace-2-success-e-versus-p-for-the-primary-test
 
-The confirmatory contrasts run in a fixed order:
-\begin{enumerate}
-\item E-class versus Autopilot-style (primary; criteria i--v);
-\item E-class versus pooled-refresh (criteria i--iv);
-\item E-class versus matched-other (criteria i--iv).
-\end{enumerate}
-After the first contrast that does not pass, later ones are marked
-\texttt{not\_reached} and reported descriptively. We claim value specific
-to the job's own report only if contrasts 2 and 3 both pass. A
-per-instance Autopilot-style contrast and memory are recorded as
+E-class versus Autopilot-style (criteria i--v) is the sole confirmatory
+test. A dated pre-freeze amendment made pooled-refresh and matched-other
+descriptive: they choose among the twelve grid schedules while E-class
+chooses among five, so they cannot isolate the value of the job's own
+report for E-class, and we make no confirmatory personalization claim.
+They are reported with E-class versus Request, Autopilot-style versus
+Request and E-class versus VPA-style as descriptive rows on the same
+cohort, with intervals and harm bounds but no test.
+% source: research/design/amendment-autopilot-primary.md#pre-freeze-amendment-2026-12-13-sole-confirmatory-test
+A per-instance Autopilot-style contrast and memory are recorded as
 \texttt{not\_applicable}: E-class issues one shared level per job, and
 memory is deferred to a separately registered study.
 % source: research/design/amendment-autopilot-primary.md#testing-sequence-replaces-8-items-12-and-the-earlier-cpu-and-memory-sequence; experiments/one-report-google2019/amended_eval.py (SEQUENCE)

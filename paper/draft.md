@@ -30,21 +30,21 @@ within three harm bounds. **Result: TODO (pending confirmation).**
   shortfall hits and keeps volume within 1.05× Autopilot-style. Otherwise Autopilot-style. Locked on cell a
   (`experiments/one-report-google2019/frozen/freezecand.json`) before cells b and c were opened.
 - **P, pooled-refresh, matched-other.** The original twelve-schedule fixed fleet rule and its two freshness controls,
-  kept as the second and third ordered contrasts (refresh, matched) and as a descriptive reference (P).
+  descriptive since the 2026-12-13 pre-freeze amendment (they choose among twelve grid schedules, E-class among five).
 - **Descriptive references.** VPA-style, static p95/p99, the four library variants.
 
 ## Confirmatory design
 
 Cells d–h, issue at day 21 with one closed report (k = 1), scored days 21–28 on matured outcomes. Equal-cell ratio of
-reserved CPU-unit-hours; 10,000 paired bootstrap draws, seed 20261124. Ordered contrasts:
+reserved CPU-unit-hours; 10,000 paired bootstrap draws, seed 20261124. Sole confirmatory test:
 
 1. E-class vs Autopilot-style (primary): point reduction ≥ 10%, lower 95% endpoint > 0, and one-sided 95% upper
    bounds of excess shortfall frequency ≤ 1 pt, V_E − 1.10 V_AP ≤ 0, excess resize epochs ≤ 1 per job-week.
-2. E-class vs pooled-refresh: lower endpoint > 0 and the three harm bounds.
-3. E-class vs matched-other: same.
 
-After the first contrast that does not pass, later ones are `not_reached`. Per-instance Autopilot-style and memory
-are `not_applicable`. Reported regardless: the disposition of the 10% target; E-class and Autopilot-style against
+Descriptive rows on the same cohort, no test: E-class vs Request, pooled-refresh, matched-other and VPA-style; Autopilot-style vs
+Request; grid E vs P (legacy report).
+
+Per-instance Autopilot-style and memory are `not_applicable`. Reported regardless: the disposition of the 10% target; E-class and Autopilot-style against
 Request; the frontier with an Autopilot-style margin sweep; the 20 largest jobs; family-cluster bootstrap;
 leave-largest-job. Planning power: with a five-point standard error a true 10% saving passes the capacity criteria
 about half the time, a true 14.2% about 80%.

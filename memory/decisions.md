@@ -54,3 +54,15 @@ over weekly Autopilot-style; the 10% test against Autopilot-style stays primary.
 ACM Middleware 2027 (Experimentation and Deployment, Summer cycle), with SoCC 2027 as the fallback. The freeze envelope
 is committed on a separate evidence branch, so the confirmation runs at the frozen code commit. Evidence and dates:
 [publication roadmap](../research/design/publication-roadmap.md).
+
+## Sole confirmatory test; amendment approved under delegated authority (2026-12-13)
+
+On Codex's recommendation (`.state/codex/c-space.out` item 4, reviewed in `amend-sole.out`), a dated pre-freeze
+amendment makes CPU E-class vs shared Autopilot-style the sole confirmatory test, with unchanged criteria. Pooled-
+refresh and matched-other become descriptive, because they choose among the twelve grid schedules while E-class
+chooses among five. The gated personalization claim is removed. E-class vs Request, Autopilot-style vs Request and
+E-class vs VPA-style are added as descriptive rows. The a and b primaries are unchanged by the new evaluator.
+The amendment is approved for the CPU freeze under the maintainer's delegated authority. Approved bytes:
+`research/design/amendment-autopilot-primary.md` sha256
+`112bfa17de6906035ea1b4cf38b023209e532972c5eac61c707f81ceb5bf7fa2`. Pass this digest to `cpu_protocol.py freeze
+--approved-amendment-sha256`. The freeze itself is a separate, later decision.

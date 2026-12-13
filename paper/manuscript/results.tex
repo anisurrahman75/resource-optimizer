@@ -27,15 +27,14 @@ gives the estimate and the one-sided upper 95\% bound: frequency in
 percentage points (limit 1), volume as \(W_E-1.10W_Y\) in CPU-unit-hours
 per observed instance-hour (limit 0), and resize epochs per job-week
 (limit 1). The Autopilot-style row also requires a point reduction of at
-least 10\%. After the first contrast that does not pass, later ones are
-\texttt{not\_reached}.}\label{tab:primary}
+least 10\%. Rows other than the primary are descriptive, with no test.}\label{tab:primary}
 % source: research/design/amendment-autopilot-primary.md#success-criteria-replace-2-success-e-versus-p-for-the-primary-test and #testing-sequence-replaces-8-items-12-and-the-earlier-cpu-and-memory-sequence
 \centering\small
 \begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}cccccc@{}}\toprule
 E-class versus & Reduction [CI] & $100(F_E-F_Y)$ & $W_E-1.10W_Y$ & $M_E-M_Y$ & Undefined draws & Decision \\ \midrule
-1. Autopilot-style (primary, $\geq$10\%) & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-2. Pooled-refresh & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-3. Matched-other & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
+Autopilot-style (primary, $\geq$10\%) & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
+Pooled-refresh (descriptive) & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & --- \\
+Matched-other (descriptive) & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & --- \\
 Per-instance Autopilot-style & \multicolumn{6}{c}{\texttt{not\_applicable} (E-class issues one shared level)} \\
 Memory & \multicolumn{6}{c}{\texttt{not\_applicable} (deferred to a separate study)} \\
 \bottomrule\end{tabular*}

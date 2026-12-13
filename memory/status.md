@@ -9,6 +9,8 @@ check (E-class vs Autopilot-style +0.40%, interval +0.19% to +0.69%, harm gates 
 [final CPU tuning round](../research/design/beating-autopilot-plan.md), which closed with no candidate passing, so
 E-class stays locked.
 
+0. Done 2026-12-13: the pre-freeze amendment making E-class vs Autopilot-style the sole confirmatory test,
+   approved under delegated authority (see decisions). The paper is reframed as CPU-only.
 1. Cell c transfer check of the locked E-class rule: `research@c-prep` (funnel, then the cohort review, then the
    whole-chain disk budget before the usage download), then `c-audit` and the amended evaluation. Append the result
    to the development record.

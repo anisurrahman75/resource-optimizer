@@ -1,6 +1,9 @@
 # Pre-freeze amendment: Autopilot-style becomes the primary comparator (draft, 2026-12-05)
 
-Status: **draft**, for Codex review and the user's freeze review. Nothing here is frozen. This draft changes the CPU rule (§6),
+Status: **approved for the CPU freeze under delegated authority, 2026-12-13; freeze pending.** The maintainer
+delegated approval and the freeze to the agent on 2026-12-13, with Codex reviewing. Amended before freeze on
+2026-12-13: see [Pre-freeze amendment 2026-12-13](#pre-freeze-amendment-2026-12-13-sole-confirmatory-test), which
+supersedes parts of the sections below. This draft changes the CPU rule (§6),
 primary comparator and success criteria (§2), and testing sequence and resource scope (§8) of
 [paper-algorithm-plan.md](paper-algorithm-plan.md). Eligibility, exposure accounting, harm definitions and primary
 inference remain as specified.
@@ -116,3 +119,70 @@ the old sequence, which becomes descriptive. It reuses `stats.compare` with the 
 (`compare` applies a minimum reduction only for P). On the original cell-a CPU pilot ledger, the shared Autopilot-style, pooled-refresh and
 matched-other comparisons reproduced `summary.json`. Synthetic tests cover stopping, per-instance capability and memory
 handling. Before freeze, verify the new shared rule through the CPU-only scoring and freeze path.
+
+## Pre-freeze amendment 2026-12-13: sole confirmatory test
+
+Made on 2026-12-13, before the freeze and before any outcome of cells d–h was opened, on the reviewer's (Codex)
+recommendation. It narrows the confirmatory family; the primary contrast, its criteria and its inference are
+unchanged. Where the sections above disagree with this one, this one governs. It supersedes:
+
+- in *Testing sequence*: "then against pooled-refresh, then matched-other", "Pooled-refresh and matched-other each
+  require the positive lower endpoint and all three harm bounds", and "Claim personalization only if both pass";
+- in *Comparators*: "P, pooled-refresh and matched-other … become secondary", where *secondary* meant the second
+  and third confirmatory contrasts of the sequence;
+- in *Implementation*: the statement that the amended evaluator's sequence includes pooled-refresh and matched-other.
+
+**Change.**
+
+1. Shared CPU E-class against shared Autopilot-style is the **sole confirmatory test**. Its criteria are as in
+   *Success criteria*: a reduction of at least 10%, a positive lower end of the two-sided 95% interval and all
+   three CPU harm bounds. With one confirmatory contrast the family-wise argument across contrasts is no longer
+   needed. The intersection–union argument within the contrast is unchanged.
+2. Pooled-refresh and matched-other (the legacy grid freshness controls) become **descriptive**. They are
+   reported against E-class on the same paired cohort as the primary, with point estimates, 95% intervals and harm
+   bounds. They have no gate status and are reported whatever the primary result. They are never `not_reached`.
+3. The gated **personalization claim is removed**. The paper makes no confirmatory claim that a job's own history,
+   as opposed to equally fresh pooled or peer evidence, causes any saving.
+4. **Descriptive rows added**, on the same paired cohort and with intervals and harm bounds, no gate: E-class vs
+   Request, Autopilot-style vs Request and E-class vs VPA-style. Request is the initial request carried forward,
+   the headline descriptive baseline of *Comparators*. These rows make that baseline part of the decision record.
+5. **Unchanged**: per-instance Autopilot-style stays `not_applicable` for the shared rule. Memory stays deferred:
+   it is `not_applicable` without a memory ledger, and resuming it still needs a dated amendment before freeze.
+   Also unchanged are the estimand, eligibility, the matured day-28 cohort (issue week 3), decision cells d–h,
+   inference (`stats.compare` unchanged, paired bootstrap, 10,000 draws, seed 20261124) and the harm definitions.
+
+**Reason.** Pooled-refresh and matched-other were built for E, the grid selector. Each replaces E's own scores
+with equally fresh pooled or donor scores and then chooses among the same twelve grid schedules. The locked rule,
+E-class, instead chooses among five schedules: shared Autopilot-style and the four `policies.LIBRARY` rules, as
+fixed by the frozen class table. A contrast between E-class and a twelve-schedule control changes the evidence
+source and the candidate set together. A pass or a failure therefore cannot be attributed to personalization for
+E-class. Redesigning the controls on development data this close to the freeze would add an unvalidated
+confirmatory test. We drop the claim they were meant to support instead.
+
+**What it means for the claims.** The paper's only confirmatory result is the disposition of the 10% target for
+E-class against shared Autopilot-style on d–h: passed, failed (point criterion unmet or excess harm) or
+inconclusive, with the measured effect and interval. The five amended descriptive rows (E-class vs Request, pooled-refresh,
+matched-other and VPA-style, and Autopilot-style vs Request) are estimated on the full primary cohort when both
+methods are present for every entry, and otherwise recorded as unavailable. Grid E vs P, from the legacy replay
+report (`stats.report`), is a separate legacy descriptive result. All of these are descriptive estimates with
+intervals. They carry no hypothesis test and no significance
+language. Any reading of the Request rows, such as "the weekly baseline captures nearly all of the observed
+saving", is descriptive. The development results on cells a and b are not changed by this amendment. On a the
+primary was −0.07%, interval −1.28% to +0.88%. On b it was +0.40%, interval +0.19% to +0.69%, point criterion
+unmet. The A and B primary results were known when this change was drafted. The E-class comparisons with
+pooled-refresh and matched-other were first computed afterward, during evaluator verification, and before approval.
+No d–h policy outcomes had been opened. Those estimates are recorded in the dated
+[development record](development-record.md#pre-freeze-amendment-verification-2026-12-13). The amendment does not touch the primary contrast or its
+criteria, so it cannot make the primary easier to pass.
+
+**Implementation.** `experiments/one-report-google2019/amended_eval.py` (rule revision
+`2026-12-13-sole-confirmatory`): `SEQUENCE` holds CPU E-class vs Autopilot-style, per-instance Autopilot-style
+(`not_applicable` for the shared rule) and memory (`not_applicable` without a memory ledger). `DESCRIPTIVE`
+holds the five descriptive contrasts above. They are written to the decision record's `descriptive` list with no
+status field, and the `contrasts` list keeps its format. `cpu_protocol.py` binds this file and `amended_eval.py`
+by digest in the freeze record, and its `rule()` lists the sequence from `SEQUENCE`.
+
+**Approval.** Approved for the CPU freeze under delegated authority, 2026-12-13, after Codex's review
+(`.state/codex/amend-sole.out`). The freeze is pending and is a separate decision. The SHA-256 of these approved
+bytes cannot be written into the file without changing it, so it is recorded in `memory/decisions.md` and passed to
+`cpu_protocol.py freeze --approved-amendment-sha256`. The freeze review re-verifies the same digest.

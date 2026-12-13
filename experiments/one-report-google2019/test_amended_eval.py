@@ -10,16 +10,22 @@ import amended_eval as ae
 from resources import CPU, MEMORY
 from trace import time_at
 
-COMPARATORS = ("Autopilot-style", ae.PER_INSTANCE, "refresh", "matched")
+COMPARATORS = ("Autopilot-style", ae.PER_INSTANCE, "refresh", "matched", "VPA-style")
+CONFIRMATORY = ("cpu/E-class-Autopilot-style", f"cpu/E-class-{ae.PER_INSTANCE}", "memory/E-Autopilot-style")
+DESCRIPTIVE = ("cpu/E-class-refresh", "cpu/E-class-matched", "cpu/E-class-Request",
+               "cpu/Autopilot-style-Request", "cpu/E-class-VPA-style")
 
 
 def score(r, hits=0, v=0.0, changes=0):
     return dict(r=r, hits=hits, count=168, v=v, time=168.0, changes=changes, cost=r, excess95=0.0)
 
 
-def entry(resource, cell, ident, e, base, issue_week=ae.ISSUE_WEEK, comparators=COMPARATORS, grid_e=None):
+def entry(resource, cell, ident, e, base, issue_week=ae.ISSUE_WEEK, comparators=COMPARATORS, grid_e=None,
+          request=None):
     # CPU tests the locked E-class rule; E (the grid selector) differs only when grid_e is given.
-    scores = {"E": grid_e or e, "E-class": e, **{c: base for c in comparators}}
+    # Request (the initial request carried forward) defaults to twice the comparators' reservation.
+    request = request or dict(base, r=2*base["r"], cost=2*base["r"])
+    scores = {"E": grid_e or e, "E-class": e, **{c: base for c in comparators}, "Request": request}
     return dict(resource=resource, cell=cell, id=ident, issue=time_at(issue_week), disposition="closed",
                 scores=scores, issued_scores=scores)
 
@@ -77,19 +83,34 @@ class Sequence(unittest.TestCase):
         record = ae.evaluate(paths, per_instance, draws=200)
         return {c["contrast"]: c["status"] for c in record["contrasts"]}, record
 
+    def test_sequence_is_the_sole_confirmatory_test(self):
+        # Pre-freeze amendment 2026-12-13: refresh and matched left the confirmatory sequence.
+        self.assertEqual(ae.SEQUENCE, (("cpu", "Autopilot-style", ae.AUTOPILOT_REDUCTION, False),
+                                       ("cpu", ae.PER_INSTANCE, ae.AUTOPILOT_REDUCTION, True),
+                                       ("memory", "Autopilot-style", ae.AUTOPILOT_REDUCTION, False)))
+        self.assertEqual(ae.AUTOPILOT_REDUCTION, Fraction(1, 10))
+        self.assertEqual(tuple(f"{r}/{m}-{c}" for r, m, c in ae.DESCRIPTIVE), DESCRIPTIVE)
+        self.assertFalse({c for r, c, _, _ in ae.SEQUENCE if r == "cpu"} & {c for _, _, c in ae.DESCRIPTIVE})
+
     def test_all_pass_without_per_instance(self):
         status, record = self.run_sequence(self.cells("cpu", .2), self.cells("memory", .2))
         self.assertEqual(status, {"cpu/E-class-Autopilot-style": "passed",
                                   f"cpu/E-class-{ae.PER_INSTANCE}": "not_applicable",
-                                  "cpu/E-class-refresh": "passed", "cpu/E-class-matched": "passed",
                                   "memory/E-Autopilot-style": "passed"})
         self.assertEqual(record["primary"], "passed")
+        self.assertEqual(record["rule"], "amendment-autopilot-primary")
+        self.assertEqual(record["rule_revision"], ae.RULE_REVISION)
+        self.assertEqual(tuple(c["contrast"] for c in record["contrasts"]), CONFIRMATORY)
+        self.assertEqual(tuple(c["contrast"] for c in record["descriptive"]), DESCRIPTIVE)
 
     def test_small_saving_stops_at_primary(self):
-        status, _ = self.run_sequence(self.cells("cpu", .05), self.cells("memory", .2))
+        status, record = self.run_sequence(self.cells("cpu", .05), self.cells("memory", .2))
         self.assertEqual(status["cpu/E-class-Autopilot-style"], "point_criterion_unmet")
-        for name in ("cpu/E-class-refresh", "cpu/E-class-matched", "memory/E-Autopilot-style"):
-            self.assertEqual(status[name], "not_reached")
+        self.assertEqual(status["memory/E-Autopilot-style"], "not_reached")
+        # Descriptive contrasts are computed whatever the confirmatory result.
+        rows = {c["contrast"]: c for c in record["descriptive"]}
+        self.assertTrue(all(c["available"] for c in rows.values()))
+        self.assertAlmostEqual(float(rows["cpu/E-class-refresh"]["point"][0]), .05)
 
     def test_per_instance_capability_requires_its_comparator(self):
         # A per-instance method needs its comparator; missing it stops the sequence.
@@ -97,17 +118,17 @@ class Sequence(unittest.TestCase):
             cpu = self.cells("cpu", .2, comparators=("Autopilot-style", "refresh", "matched"))
             status, _ = self.run_sequence(cpu, self.cells("memory", .2), per_instance=True)
             self.assertEqual(status[f"cpu/E-{ae.PER_INSTANCE}"], "unevaluable")
-            self.assertEqual(status["cpu/E-refresh"], "not_reached")
+            self.assertEqual(status["memory/E-Autopilot-style"], "not_reached")
             status, _ = self.run_sequence(self.cells("cpu", .2), self.cells("memory", .2), per_instance=True)
             self.assertEqual(status[f"cpu/E-{ae.PER_INSTANCE}"], "passed")
 
     def test_shared_rule_ignores_per_instance_capability(self):
         # The locked E-class issues shared levels: the flag can neither run nor block the per-instance test.
-        cpu = self.cells("cpu", .2, comparators=("Autopilot-style", "refresh", "matched"))
+        cpu = self.cells("cpu", .2, comparators=("Autopilot-style", "refresh", "matched", "VPA-style"))
         status, record = self.run_sequence(cpu, per_instance=True)
         self.assertEqual(status[f"cpu/E-class-{ae.PER_INSTANCE}"], "not_applicable")
-        self.assertEqual(status["cpu/E-class-refresh"], "passed")
-        self.assertEqual(status["cpu/E-class-matched"], "passed")
+        self.assertEqual(status["cpu/E-class-Autopilot-style"], "passed")
+        self.assertEqual(status["memory/E-Autopilot-style"], "not_applicable")
 
     def test_deferred_memory_is_not_applicable(self):
         status, _ = self.run_sequence(self.cells("cpu", .2))
@@ -164,6 +185,48 @@ class Sequence(unittest.TestCase):
         dup = ledger(self.tmp.name, "dup.ndjson", rows + rows[:1])
         with self.assertRaisesRegex(ValueError, "duplicate"):
             ae.load(dup, "cpu")
+
+    def test_descriptive_rows_are_stats_compare_on_the_primary_cohort(self):
+        cpu = self.cells("cpu", .2)
+        cpu[0]["issued_scores"]["VPA-style"] = score(9.0)          # one job differs, so contrasts differ
+        cpu.append(dict(entry("cpu", "d", 77, score(1), score(1)), disposition="attrition", issued_scores={}))
+        status, record = self.run_sequence(cpu)
+        data = ae.load(Path(self.tmp.name)/"cpu.ndjson", "cpu")
+        self.assertEqual(len(data), 60)
+        for row in record["descriptive"]:
+            expected = ae.stats.compare(data, row["comparator"], 200, method=row["method"], profile=CPU)
+            self.assertTrue(row["available"])
+            self.assertEqual(row["collections"], len(data))
+            for key in ae.ESTIMATES:
+                self.assertEqual(row[key], expected[key], (row["contrast"], key))
+            self.assertEqual(row["harm_limits"], CPU.harm_limits)
+            # Estimates, intervals and harm bounds only: no gate of any kind.
+            self.assertFalse({"status", "min_reduction", "protected_gate_status", "gate_status",
+                              "pass_gates"} & set(row))
+        rows = {c["contrast"]: c for c in record["descriptive"]}
+        self.assertAlmostEqual(float(rows["cpu/E-class-Request"]["point"][0]), .6)        # 0.8 / 2
+        self.assertAlmostEqual(float(rows["cpu/Autopilot-style-Request"]["point"][0]), .5)
+        self.assertNotEqual(rows["cpu/E-class-VPA-style"]["point"], rows["cpu/E-class-matched"]["point"])
+        # The primary is untouched by the descriptive section.
+        primary = ae.stats.compare(data, "Autopilot-style", 200, method="E-class", profile=CPU)
+        self.assertEqual(record["contrasts"][0]["point"], primary["point"])
+        self.assertEqual(record["contrasts"][0]["reduction_interval"], primary["reduction_interval"])
+
+    def test_missing_descriptive_comparator_is_unavailable_not_subset(self):
+        cpu = self.cells("cpu", .2, comparators=("Autopilot-style", "refresh", "matched", "VPA-style"))
+        del cpu[3]["issued_scores"]["matched"]                     # one entry lacks it: never a smaller cohort
+        status, record = self.run_sequence(cpu)
+        self.assertEqual(status["cpu/E-class-Autopilot-style"], "passed")
+        rows = {c["contrast"]: c for c in record["descriptive"]}
+        self.assertEqual(rows["cpu/E-class-matched"], dict(contrast="cpu/E-class-matched", method="E-class",
+                                                           comparator="matched", available=False,
+                                                           reason="matched or E-class missing"))
+        self.assertTrue(rows["cpu/E-class-refresh"]["available"])
+
+    def test_descriptive_respects_requested_cells(self):
+        path = ledger(self.tmp.name, "cells.ndjson", self.cells("cpu", .2, n=5))
+        record = ae.evaluate(dict(cpu=path, memory=None), False, 200, cells={"e"})
+        self.assertTrue(all(c["collections"] == 5 and set(c["per_cell"]) == {"e"} for c in record["descriptive"]))
 
     def test_largest_job_sensitivity_drops_one_job_per_cell(self):
         rows = self.cells("cpu", .2, n=4)

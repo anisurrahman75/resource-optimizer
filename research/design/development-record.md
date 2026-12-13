@@ -129,6 +129,25 @@ adaptation captures nearly all of the saving against Request, and E-class adds a
 script and log. Codex (`.state/codex/c-space.out`, item 3) asked for these two rows to be added to the amended
 evaluator's descriptive section before the freeze.
 
+## Pre-freeze amendment verification (2026-12-13)
+
+The [pre-freeze amendment](amendment-autopilot-primary.md#pre-freeze-amendment-2026-12-13-sole-confirmatory-test)
+makes E-class vs shared Autopilot-style the sole confirmatory test and moves the legacy grid controls to descriptive
+rows. The amended evaluator (rule revision `2026-12-13-sole-confirmatory`) was run on the development ledgers
+(10,000 draws, seed 20261124, per cell; outputs `results/cpu/amend-sole-ab/`, amended-a.json sha256 21a05899…,
+amended-b.json 4fd23b9b…; ledger digests as in the Request-contrasts section above).
+
+| Reduction (95% interval) | Cell a | Cell b |
+|---|---|---|
+| E-class vs Autopilot-style (primary, unchanged) | −0.073% [−1.275, 0.875] | +0.396% [0.189, 0.691] |
+| E-class vs pooled-refresh (descriptive) | −2.62% [−10.46, 5.21] | +1.58% [−0.65, 4.02] |
+| E-class vs matched-other (descriptive) | +4.89% [−3.78, 14.28] | −2.01% [−5.37, 1.57] |
+
+The primary fields equal the recorded b result and the a reproduction. The Request and VPA-style rows equal the
+Request-contrasts table above to float precision. The E-class comparisons with pooled-refresh and matched-other
+were first computed in this run, after the amendment text was drafted and before its approval. No d–h policy
+outcomes had been opened.
+
 ## Final CPU tuning round on cells a and b (2026-12-12 to 2026-12-13)
 
 Following [the final-round plan](beating-autopilot-plan.md), reviewed by Codex at each step. Analysis files are in
