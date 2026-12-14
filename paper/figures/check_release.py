@@ -3,11 +3,15 @@
 Starting at manuscript/main.tex it follows every \\input and \\include (relative to the manuscript
 directory, .tex appended when missing) and fails if, outside comments:
   - \\pending or \\todo is used anywhere (their \\newcommand definitions excepted);
-  - an \\IfFileExists{.build/FILE} guard names a generated file that does not exist, so its draft
-    fallback branch would be typeset (guards on packages such as libertine.sty are ignored);
+  - an \\IfFileExists{.build/FILE} guard names a generated file that does not exist, so its fallback
+    branch would be typeset (guards on packages such as libertine.sty are ignored);
   - an \\input target is missing;
   - a generated file still carries a DRAFT PLACEHOLDER or DEVELOPMENT FIGURE marker where the
     release build expects the confirmation version (cells.tex).
+
+Only the branch of an \\IfFileExists{.build/FILE} guard that would be typeset is scanned: the generated file
+when it exists, otherwise the fallback (which is also reported). A generated draft figure carries its own
+\\pending placeholder, so an inactive fallback never hides or fakes a problem.
 
 Usage: check_release.py MANUSCRIPT_DIR   (exit 1 with one line per problem)
 """
@@ -18,12 +22,54 @@ import sys
 PLACEHOLDER = re.compile(r"\\(pending|todo)\b")
 DEFINITION = re.compile(r"\\(?:re)?newcommand\{?\\(pending|todo)\}?")
 INPUT = re.compile(r"\\(?:input|include)\{([^}]+)\}")
-GUARD = re.compile(r"\\IfFileExists\{([^}]+)\}")
+GUARD = re.compile(r"\\IfFileExists\s*\{([^}]+)\}")
 RELEASE_ONLY = {".build/cells.tex": ("DRAFT PLACEHOLDER", "DEVELOPMENT FIGURE")}
 
 
 def strip_comments(text):
     return "\n".join(re.sub(r"(?<!\\)%.*", "", line) for line in text.splitlines())
+
+
+def group(text, start):
+    """(content, end) of the balanced {...} group at or after start (whitespace skipped), or None."""
+    while start < len(text) and text[start].isspace():
+        start += 1
+    if start >= len(text) or text[start] != "{":
+        return None
+    depth = 0
+    for index in range(start, len(text)):
+        char = text[index]
+        if char == "{" and text[index - 1] != "\\":
+            depth += 1
+        elif char == "}" and text[index - 1] != "\\":
+            depth -= 1
+            if depth == 0:
+                return text[start + 1:index], index + 1
+    return None
+
+
+def active_branches(root, text):
+    """Replace each \\IfFileExists{.build/FILE}{yes}{no} by the branch that would be typeset; blank the other
+    (newlines kept, so line numbers stay right). Returns (text, problems)."""
+    out, problems, position = [], [], 0
+    for match in GUARD.finditer(text):
+        if match.start() < position or not match.group(1).startswith(".build/"):
+            continue
+        yes = group(text, match.end())
+        no = yes and group(text, yes[1])
+        if not no:
+            problems.append(f"\\IfFileExists{{{match.group(1)}}} lacks two balanced branches")
+            continue
+        exists = (root / match.group(1)).exists()
+        if not exists:
+            problems.append(f"\\IfFileExists{{{match.group(1)}}} would typeset its fallback")
+        kept = yes[0] if exists else no[0]
+        span = text[match.start():no[1]]
+        blank = "\n" * (span.count("\n") - kept.count("\n"))
+        out += [text[position:match.start()], kept, blank]
+        position = no[1]
+    out.append(text[position:])
+    return "".join(out), problems
 
 
 def resolve(root, name):
@@ -46,15 +92,13 @@ def check(root):
         for name, markers in RELEASE_ONLY.items():
             if path == resolve(root, name):
                 problems.extend(f"{name} is a {m.lower()} (run the release figures)" for m in markers if m in raw)
-        text = DEFINITION.sub("", strip_comments(raw))
+        text, guards = active_branches(root, DEFINITION.sub("", strip_comments(raw)))
+        problems.extend(f"{path.relative_to(root)}: {problem}" for problem in guards)
         for number, line in enumerate(text.splitlines(), 1):
             found = [m.group(1) for m in PLACEHOLDER.finditer(line)]
             if found:
                 kinds = ", ".join(f"\\{k} x{found.count(k)}" for k in sorted(set(found)))
                 problems.append(f"{path.relative_to(root)}:{number}: unresolved {kinds}: {line.strip()[:70]}")
-        for name in GUARD.findall(text):
-            if name.startswith(".build/") and not (root / name).exists():
-                problems.append(f"{path.relative_to(root)}: \\IfFileExists{{{name}}} would typeset its fallback")
         queue.extend(resolve(root, name) for name in INPUT.findall(text))
     return problems
 

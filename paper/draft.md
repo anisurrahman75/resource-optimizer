@@ -1,4 +1,4 @@
-# Weekly CPU Rightsizing in Borg: Baseline Savings and the Value of One Closed Report
+# Weekly CPU Rightsizing in Borg: An Audited Replay Against Autopilot-Style Adaptation
 
 Markdown summary of the LaTeX manuscript in [manuscript/](manuscript/main.tex). Scope is CPU only; memory is a
 separately registered follow-up study ([publication roadmap](../research/design/publication-roadmap.md#decisions)).
@@ -69,8 +69,9 @@ d–h are opened.
 - **Descriptive rows, same cohort, no test:** E-class vs Request, Autopilot-style vs Request, E-class vs VPA-style,
   E-class vs pooled-refresh, E-class vs matched-other.
 - **Legacy:** grid E vs P from the legacy replay report, a separate descriptive result, reported in the artifact.
-- **Autopilot-style margin sweep:** a descriptive post-confirmation reference for the frontier; margin grid, scoring
-  mode and output schema not yet specified. TODO: freeze them before d–h opens, or drop the sweep.
+- **Frontier:** descriptive, over the fixed shared rules the replay scores (Autopilot-style, the four library rules
+  and E-class), reported in the artifact. The Autopilot-style margin sweep was dropped before the freeze
+  ([2026-12-14 amendment](../research/design/amendment-autopilot-primary.md#pre-freeze-amendment-2026-12-14-drop-the-autopilot-style-margin-sweep)).
 - Per-instance Autopilot-style and memory are `not_applicable`.
 - **Planning power:** with a five-point standard error a true 10% saving passes the capacity criteria about half
   the time, a true 14.2% about 80%. The joint pass probability will come from the separate E-class vs
@@ -121,5 +122,5 @@ and `E1-DESIGN.md`.
 - Cell c transfer result: TODO.
 - Figures `.build/ladder.tex` and `.build/cells.tex` (figure build); detailed funnel, per-cell totals, frontier and
   sensitivity tables in the artifact.
-- Bind the E-class tally's issue journal to the replay; freeze or drop the Autopilot-style margin sweep.
+- Bind the E-class tally's issue journal to the replay.
 - Submission number in the subtitle; human authors' confirmation sentence in Generative AI Usage.

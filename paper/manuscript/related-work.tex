@@ -34,8 +34,8 @@ online on service measurements; we evaluate weekly requests on a trace
 and measure reservation and shortfall, not service.
 
 \paragraph{Other work.}
-The Kubernetes Vertical Pod Autoscaler recommends container requests from
-decayed usage histograms~\cite{kubernetes2026vpa}; we replay a VPA-style
+The Kubernetes Vertical Pod Autoscaler~\cite{kubernetes2026vpa}
+sets container requests from decayed histograms of usage; we replay a VPA-style
 target as a descriptive reference (Section~\ref{sec:method}). Tirmazi et
 al.\ compare peak CPU slack across vertical-scaling modes in the 2019
 trace~\cite{tirmazi2020borg}, and Van Loo et al.\ characterize one

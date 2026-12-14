@@ -217,7 +217,33 @@ The ceiling figure's optimizer outputs and the audit table's audit evidence ship
 | Hindsight ladder | `figures/ladder.py` reads `figures/data/dev-ladder.json` → `.build/ladder.tex`. For S0, S1 wide and S1×S2 wide, it shows the feasible saving (dot) and the dual bound (tick), using the `+resize` solves. |
 | Planning funnel | `figures/funnel.py` reads the pinned generation (`figures/data/funnel-generation.json`) for cells a–c, including c's reacquired CPU funnel → `.build/funnel.tex`. **TODO(d–h)**: pin d–h after their funnels have been regenerated. |
 | Request comparison | `decisions.json` `descriptive[]` rows for E-class vs Request and Autopilot-style vs Request. **TODO**: write a generator for this table; until then it is transcribed. |
-| Frontier | Artifact only. **TODO**: write a `frontier.csv` generator from the paired matured scores, and freeze the margin list before d–h are opened, or drop the sweep. |
+| Frontier | Artifact only. A descriptive reservation–shortfall frontier of the fixed shared rules the replay scores: Autopilot-style, the four `policies.LIBRARY` rules and E-class. The Autopilot-style margin sweep was dropped before the freeze ([2026-12-14 amendment](../research/design/amendment-autopilot-primary.md#pre-freeze-amendment-2026-12-14-drop-the-autopilot-style-margin-sweep)). **TODO**: write a `frontier.csv` generator from the paired matured scores. |
 
 TODO: write a claim manifest. For each numerical claim, list the commit, the input and output digests, the method
 pair, the cohort, the estimator, the seed and the output field.
+
+## Legacy pilot outputs
+
+The protected `protocol.py pilot a` writes, under `results/cpu/pilot-a/`, the originally registered grid E vs P
+outputs. They are kept as emitted and hash-bound in the pilot's `pilot-input.json`. They are **legacy and
+descriptive**: no paper claim or planning figure uses them. The paper's confirmatory table comes from the amended
+evaluator (`amended_eval.py`, `decisions.json`), and its planning projection from `cpu_protocol.py precision`
+(`results/cpu/pilot-a-primary/precision.md`).
+
+| Legacy output | Writer | What it is |
+|---|---|---|
+| `precision.md` | `precision.projection` | "LEGACY: projected day-28 precision for grid E versus P". Columns *All pairs*, *Largest decile removed*, *Shared shock scenario* and *Registered margin* (the legacy E vs P margins: 5 pp capacity, 1 pp frequency, 0 volume, 1 change/week; not the 10% criterion against Autopilot-style). |
+| `report.md`, `summary.json` | `stats.report` | The legacy E vs P table: `comparisons` (fixed sequence P, refresh, matched), `industry` (E vs Request, Autopilot-style and VPA-style), `secondary`, `equivalence` and `largest_decile_excluded`. Every "E" here is grid E, not E-class. |
+
+Old names in these outputs, and the ledger's method keys, map to the paper's names as follows:
+
+| Legacy name | Paper name |
+|---|---|
+| `E` (endpoint "Volume (E − 1.10 P)", rows "E vs …") | grid E, the legacy twelve-schedule selector. The locked rule is the separate key `E-class`. |
+| `P` | P, the fixed pooled rule (legacy comparator) |
+| `refresh` | pooled-refresh |
+| `matched` | matched-other |
+| `Autopilot-style` | shared Autopilot-style, the confirmatory comparator |
+| `VPA-style` | VPA-style |
+| `Request` | Request, the initial request carried forward |
+| `E-fixedK`, `last-winner`, `Q-grid`, `Q-cont`, `related`, `peer3`, `matched-next` | legacy grid-E mechanism comparisons; not in the paper |

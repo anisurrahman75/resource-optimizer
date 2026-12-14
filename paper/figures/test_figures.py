@@ -23,6 +23,11 @@ HERE = Path(__file__).resolve().parent
 CONTRAST = cells.CONTRAST
 
 
+def canonical(record):
+    """The protocol's canonical record digest (protocol.checksum), restated for the fixtures."""
+    return sha256(json.dumps(record, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 def run(main, *args):
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
@@ -70,9 +75,12 @@ class Fixture(unittest.TestCase):
         path.write_text(json.dumps(obj))
         return path
 
-    def sealed(self, points, status="point_criterion_unmet", freeze="f" * 64):
+    def sealed(self, points, status="point_criterion_unmet"):
         """A synthetic sealed confirmation: results/{protocol-freeze.json, confirmation/{decisions.json,
-        confirmation.json, cpu/ledger.ndjson}}, laid out as cpu_protocol confirm/finalize writes it."""
+        confirmation.json, cpu/ledger.ndjson}}, laid out as cpu_protocol confirm/finalize writes it. The freeze
+        envelope's digest is the canonical one, computed here independently of protocol.checksum."""
+        freeze_record = dict(schema="cpu-scope/1", scope="cpu", synthetic=True)
+        freeze = canonical(freeze_record)
         results = self.dir / "results"
         out = results / "confirmation"
         (out / "cpu").mkdir(parents=True)
@@ -87,7 +95,7 @@ class Fixture(unittest.TestCase):
         (out / "confirmation.json").write_text(json.dumps(dict(
             scope="cpu-staged", freeze_sha256=freeze, primary=record["primary"],
             sequence=[[c["contrast"], c["status"]] for c in record["contrasts"]], files=files)))
-        (results / "protocol-freeze.json").write_text(json.dumps(dict(sha256=freeze, record={})))
+        (results / "protocol-freeze.json").write_text(json.dumps(dict(sha256=freeze, record=freeze_record)))
         sidecar = self.write("side.json", synthetic_sidecar(points, decision, ledger=ledger_sha))
         return decision, sidecar
 
@@ -174,15 +182,34 @@ class CellsFigure(Fixture):
     def test_release_refuses_another_freeze_or_ledger(self):
         decision, sidecar = self.sealed(POINTS)
         freeze = decision.parent.parent / "protocol-freeze.json"
-        freeze.write_text(json.dumps(dict(sha256="e" * 64)))
+        original = freeze.read_text()
+        other = dict(schema="cpu-scope/1", scope="cpu", synthetic="another freeze")
+        freeze.write_text(json.dumps(dict(sha256=canonical(other), record=other)))
         code, _, err = run(cells.main, "--release", "--decisions", str(decision), "--sidecar", str(sidecar))
         self.assertEqual(code, 1)
         self.assertIn("freeze digest", err)
-        freeze.write_text(json.dumps(dict(sha256="f" * 64)))
+        freeze.write_text(original)
         (decision.parent / "cpu" / "ledger.ndjson").write_text("CHANGED\n")
         code, _, err = run(cells.main, "--release", "--decisions", str(decision), "--sidecar", str(sidecar))
         self.assertEqual(code, 1)
         self.assertIn("ledger", err)
+
+    def test_release_recomputes_the_freeze_digest(self):
+        """An edited freeze record that keeps the sealed sha256 field is refused: the digest is recomputed."""
+        decision, sidecar = self.sealed(POINTS)
+        freeze = decision.parent.parent / "protocol-freeze.json"
+        envelope = json.loads(freeze.read_text())
+        self.assertEqual(cells.canonical_checksum(envelope["record"]), envelope["sha256"])
+        envelope["record"]["synthetic"] = "edited after sealing"
+        freeze.write_text(json.dumps(envelope))
+        code, _, err = run(cells.main, "--release", "--decisions", str(decision), "--sidecar", str(sidecar))
+        self.assertEqual(code, 1)
+        self.assertIn("canonical digest", err)
+        for bad in (dict(sha256=envelope["sha256"]), dict(sha256=envelope["sha256"], record=dict(scope="memory"))):
+            freeze.write_text(json.dumps(bad))
+            code, _, err = run(cells.main, "--release", "--decisions", str(decision), "--sidecar", str(sidecar))
+            self.assertEqual(code, 1)
+            self.assertIn(str(freeze), err)
 
     def test_sealed_unevaluable_primary_is_a_status_display(self):
         decision, sidecar = self.sealed(POINTS, status="unevaluable")
@@ -344,6 +371,27 @@ class ReleaseGate(Fixture):
                                "\\IfFileExists{.build/cells.tex}{\\input{.build/cells.tex}}{fallback}\n",
                                {"cells.tex": "% sealed\n\\fbox{ok}\n"})
         self.assertEqual(check_release.check(root), [])
+
+    def test_inactive_fallback_branch_is_not_scanned(self):
+        body = ("\\IfFileExists{.build/cells.tex}{\\input{.build/cells.tex}}{%\n"
+                "\\fbox{\\parbox{1pt}{fallback: \\pending{}}}}\n")
+        root = self.manuscript(body, {"cells.tex": "% sealed\n\\fbox{ok}\n"})
+        self.assertEqual(check_release.check(root), [])
+        (root / ".build" / "cells.tex").unlink()
+        problems = "\n".join(check_release.check(root))
+        self.assertIn("would typeset its fallback", problems)
+        self.assertIn("body.tex:2: unresolved \\pending x1", problems)
+        self.assertNotIn("missing input", problems)
+
+    def test_generated_draft_figure_carries_the_placeholder(self):
+        body = "\\IfFileExists{.build/cells.tex}{\\input{.build/cells.tex}}{\\PackageError{m}{missing}{}}\n"
+        code, out, _ = run(cells.main, "--decisions", str(self.dir / "none.json"), "--sidecar", str(self.dir / "s.json"))
+        self.assertEqual(code, 0)
+        root = self.manuscript(body, {"cells.tex": out})
+        problems = "\n".join(check_release.check(root))
+        self.assertIn(".build/cells.tex", problems)
+        self.assertIn("unresolved \\pending x1", problems)
+        self.assertIn("draft placeholder", problems)
 
     def test_flags_placeholders_guards_and_draft_figures(self):
         root = self.manuscript("A \\pending{} and \\todo{cite}.\n"

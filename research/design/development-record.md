@@ -220,6 +220,14 @@ shortfall frequency by 2.55 points and the volume gap is positive, with both upp
 it added about 0.6–0.8 resize epochs per job-week. VPA-style reserved less than E-class on both cells, with
 6–12 points more shortfall frequency and higher shortfall volume.
 
+## Autopilot-style margin sweep dropped (2026-12-14)
+
+The [2026-12-14 pre-freeze amendment](amendment-autopilot-primary.md#pre-freeze-amendment-2026-12-14-drop-the-autopilot-style-margin-sweep)
+removes the descriptive Autopilot-style margin sweep, which was never specified or implemented. The descriptive
+frontier over the fixed shared operating points the replay already scores stays. No development data were used for
+this change and no new results were computed. The approved amendment digest changed from 112bfa17… to 1d86a151…
+(`memory/decisions.md`).
+
 ## To be appended before the freeze
 
 - The cell-c transfer result for the locked rule, and any revision the b–c results prompt (see [the final round](beating-autopilot-plan.md)).

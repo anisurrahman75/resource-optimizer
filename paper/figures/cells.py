@@ -11,7 +11,8 @@ the sidecar used the decision's ledger, draws and seed, and its points equal the
   Release build (--release): any missing input fails, and the decision record must match the sealed
   confirmation beside it (check_seal): confirmation.json in the same directory must list decisions.json
   and cpu/ledger.ndjson with their current digests, the same primary status and test sequence, and the
-  freeze digest of results/protocol-freeze.json.
+  freeze digest of results/protocol-freeze.json, recomputed from its record with the protocol's canonical
+  checksum (protocol.checksum, as cpu_protocol uses it), not read from the stored sha256 field.
   A wrong cohort or mismatched sidecar fails in both builds.
   A primary with no estimates (status unevaluable, for example) is a legitimate sealed outcome: it is
   drawn as an explicit status display, never as a placeholder.
@@ -31,6 +32,7 @@ import sys
 
 from interval_plot import placeholder, plot
 
+EXPERIMENT = Path(__file__).resolve().parents[2] / "experiments" / "one-report-google2019"
 CONTRAST = "cpu/E-class-Autopilot-style"
 CONFIRM_CELLS = tuple("defgh")
 TITLE = r"Reservation saving vs.\ Autopilot-style (\%)"
@@ -78,6 +80,32 @@ def digest(path):
     return sha256(Path(path).read_bytes()).hexdigest()
 
 
+def canonical_checksum(record):
+    """The freeze record's canonical digest, computed by the protocol's own function (protocol.checksum, which
+    cpu_protocol uses to write and verify the freeze). Imported lazily, for release builds only. The experiment
+    directory goes first on the path because its trace.py shadows the standard library module."""
+    if str(EXPERIMENT) not in sys.path:
+        sys.path.insert(0, str(EXPERIMENT))
+    from protocol import checksum
+    return checksum(record)
+
+
+def freeze_digest(freeze_path):
+    """The recomputed digest of a well-formed freeze envelope whose stored sha256 matches; else InputError."""
+    if not freeze_path.is_file():
+        raise InputError(f"release build: no protocol freeze {freeze_path}")
+    envelope = json.loads(freeze_path.read_text())
+    record = envelope.get("record") if isinstance(envelope, dict) else None
+    if not isinstance(record, dict) or not record:
+        raise InputError(f"{freeze_path}: no freeze record")
+    if record.get("scope") != "cpu":
+        raise InputError(f"{freeze_path}: scope {record.get('scope')!r} is not a CPU-scope freeze")
+    computed = canonical_checksum(record)
+    if envelope.get("sha256") != computed:
+        raise InputError(f"{freeze_path}: stored sha256 differs from the record's canonical digest")
+    return computed
+
+
 def check_seal(path, record):
     """The decision record must be the one the sealed confirmation (cpu_protocol confirm/finalize) published."""
     seal_path = path.parent / "confirmation.json"
@@ -98,7 +126,7 @@ def check_seal(path, record):
     if seal.get("primary") != record.get("primary") or [list(x) for x in seal.get("sequence", [])] != sequence:
         raise InputError(f"{path}: primary status or test sequence differs from {seal_path}")
     freeze_path = path.parent.parent / "protocol-freeze.json"
-    if not freeze_path.exists() or json.loads(freeze_path.read_text()).get("sha256") != seal.get("freeze_sha256"):
+    if freeze_digest(freeze_path) != seal.get("freeze_sha256"):
         raise InputError(f"{seal_path}: freeze digest does not match {freeze_path}")
     return digest(seal_path)
 

@@ -1,0 +1,6 @@
+# Bibliography: paper/references.bib sits one directory up. latexmk evaluates this file in the directory it was
+# started from (paper/manuscript, for both `latexmk -pdf` here and `make -C paper pdf`), so an absolute path keeps
+# bibtex working with or without -outdir.
+use Cwd 'abs_path';
+ensure_path('BIBINPUTS', abs_path('..'));
+$bibtex_use = 2;

@@ -1,9 +1,11 @@
 # Pre-freeze amendment: Autopilot-style becomes the primary comparator (draft, 2026-12-05)
 
-Status: **approved for the CPU freeze under delegated authority, 2026-12-13; freeze pending.** The maintainer
-delegated approval and the freeze to the agent on 2026-12-13, with Codex reviewing. Amended before freeze on
-2026-12-13: see [Pre-freeze amendment 2026-12-13](#pre-freeze-amendment-2026-12-13-sole-confirmatory-test), which
-supersedes parts of the sections below. This draft changes the CPU rule (§6),
+Status: **approved for the CPU freeze under delegated authority after Codex review, 2026-12-14; freeze pending.**
+The maintainer delegated approval and the freeze to the agent on 2026-12-13, with Codex reviewing. Amended before
+freeze on 2026-12-13: see [Pre-freeze amendment 2026-12-13](#pre-freeze-amendment-2026-12-13-sole-confirmatory-test),
+which supersedes parts of the sections below. Amended again before freeze on 2026-12-14: see [Pre-freeze amendment
+2026-12-14](#pre-freeze-amendment-2026-12-14-drop-the-autopilot-style-margin-sweep), which supersedes one item of
+*Reported regardless of the outcome*. This draft changes the CPU rule (§6),
 primary comparator and success criteria (§2), and testing sequence and resource scope (§8) of
 [paper-algorithm-plan.md](paper-algorithm-plan.md). Eligibility, exposure accounting, harm definitions and primary
 inference remain as specified.
@@ -186,3 +188,32 @@ by digest in the freeze record, and its `rule()` lists the sequence from `SEQUEN
 (`.state/codex/amend-sole.out`). The freeze is pending and is a separate decision. The SHA-256 of these approved
 bytes cannot be written into the file without changing it, so it is recorded in `memory/decisions.md` and passed to
 `cpu_protocol.py freeze --approved-amendment-sha256`. The freeze review re-verifies the same digest.
+
+## Pre-freeze amendment 2026-12-14: drop the Autopilot-style margin sweep
+
+Made on 2026-12-14, before the freeze and before any outcome of cells d–h was opened, on the reviewer's (Codex)
+decision (`.state/codex/review5.out`, item 4). It changes one descriptive analysis. The primary contrast, its
+criteria, its inference and the descriptive rows of the 2026-12-13 amendment are unchanged. Where the sections above
+disagree with this one, this one governs. It supersedes, in *Reported regardless of the outcome*, the words "with a
+shared Autopilot-style margin sweep as the descriptive reference".
+
+**Change.**
+
+1. The shared Autopilot-style **margin sweep is removed**. No margin grid is scored, and nothing is reported in its
+   place.
+2. The **descriptive frontier stays**, over the fixed shared operating points that the replay already scores: shared
+   Autopilot-style, the four `policies.LIBRARY` rules (p95-114, p95-110, p90-115 and p95-slow, fixed by the frozen
+   class table) and E-class. Two of the library rules are the Autopilot-style computation at margins 1.10 and 1.14,
+   beside Autopilot-style's own 1.15. The frontier is reported in the artifact, with no test.
+3. **Unchanged**: the sole confirmatory test (E-class vs shared Autopilot-style, its 10% point criterion, interval and
+   harm bounds), the five descriptive rows, the estimand, eligibility, cohort, decision cells d–h and inference.
+
+**Reason.** The sweep was never specified: its margin grid, scoring mode and output schema were not written down, and
+no code implements it (`amended_eval.py` and `cpu_protocol.py` contain none). Specifying it now adds work before the
+freeze without bearing on the confirmatory test, which does not use it. The fixed operating points already give a
+descriptive frontier. The change removes a descriptive analysis only, so it cannot make the primary easier to pass.
+
+**Approval.** Approved for the CPU freeze under delegated authority after Codex's review, 2026-12-14. The freeze is
+pending and is a separate decision. As before, the SHA-256 of the approved bytes of this whole file is recorded in
+`memory/decisions.md`, where it supersedes the 2026-12-13 digest, and is passed to
+`cpu_protocol.py freeze --approved-amendment-sha256`.

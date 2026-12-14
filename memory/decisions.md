@@ -64,5 +64,19 @@ chooses among five. The gated personalization claim is removed. E-class vs Reque
 E-class vs VPA-style are added as descriptive rows. The a and b primaries are unchanged by the new evaluator.
 The amendment is approved for the CPU freeze under the maintainer's delegated authority. Approved bytes:
 `research/design/amendment-autopilot-primary.md` sha256
-`112bfa17de6906035ea1b4cf38b023209e532972c5eac61c707f81ceb5bf7fa2`. Pass this digest to `cpu_protocol.py freeze
---approved-amendment-sha256`. The freeze itself is a separate, later decision.
+`112bfa17de6906035ea1b4cf38b023209e532972c5eac61c707f81ceb5bf7fa2` (superseded 2026-12-14; see below). The freeze
+itself is a separate, later decision.
+
+## Autopilot-style margin sweep dropped; amendment digest superseded (2026-12-14)
+
+On Codex's decision (`.state/codex/review5.out`, item 4), a second dated pre-freeze amendment removes the shared
+Autopilot-style margin sweep, which was never specified and has no implementation. The descriptive frontier over the
+fixed shared operating points already scored (Autopilot-style, the four library rules and E-class) stays, in the
+artifact. The sole confirmatory test and the descriptive rows are unchanged. Approved for the CPU freeze under
+delegated authority after Codex review. Approved bytes: `research/design/amendment-autopilot-primary.md` sha256
+`1d86a151b5519053753e7a313ccd50150a1eaa0b00a438b4e74bd37383cb4d73`. It supersedes
+`112bfa17de6906035ea1b4cf38b023209e532972c5eac61c707f81ceb5bf7fa2` (2026-12-13), because the file gained the
+2026-12-14 section. Pass the new digest to `cpu_protocol.py freeze --approved-amendment-sha256`. The paper's title
+became *Weekly CPU Rightsizing in Borg: An Audited Replay Against Autopilot-Style Adaptation* in the same review,
+replacing one that implied a value for the closed report that no ablation separates
+([title record](../paper/title-recommendations.md)).
