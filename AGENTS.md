@@ -30,7 +30,7 @@ Codex is this project's research partner. Decide research questions together wit
 
 Use GPT-6.2-Sol at medium effort, and always continue the same Codex session. Verify Codex's claims against the data before accepting them.
 
-The research is autonomous (maintainer, 2026-12-13): the agent owns finishing the R&D, the freeze, the manuscript and the publication roadmap. Ask Codex to review at critical moments when it has quota: the freeze, unsealing d–h, the paper's claims, the venue and large risky changes. Bring the maintainer only what needs them: machine limits, spending, author details and the submission under their name. See [working with Codex](.agents/codex.md).
+The research is autonomous (maintainer, 2026-12-13): the agent owns finishing the R&D, the freeze, the manuscript and the publication roadmap. While Codex has quota, send it every review, design and planning task (maintainer, 2026-12-14), including the freeze, unsealing d–h, the paper's claims, the venue and large risky changes. The agent does the execution. Bring the maintainer only what needs them: machine limits, spending, author details and the submission under their name. See [working with Codex](.agents/codex.md).
 
 ## Hard rules
 

@@ -15,8 +15,9 @@ Codex accounts.
 - **Large or risky changes:** discuss the plan before building it, then let Codex check what was built.
 
 Do not take Codex's word as final. Check its claims against the data and code. If you disagree, argue it out in
-the same session. Since 2026-12-13 the research is autonomous: the agent decides, and Codex reviews critical
-moments (the freeze, unsealing d–h, claims, venue, large risky changes) when it has quota. Bring the user only
+the same session. Since 2026-12-13 the research is autonomous: the agent decides and executes. While Codex has quota it
+gets every review, design and planning task (maintainer, 2026-12-14), including the freeze, unsealing d–h, claims,
+venue and large risky changes. Bring the user only
 machine limits, spending, author details and the submission under their name.
 
 ## How
