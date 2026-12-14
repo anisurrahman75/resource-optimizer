@@ -137,6 +137,45 @@ class MoveInto(unittest.TestCase):
                     run.move_into(source, target)
 
 
+class DurableFreeze(unittest.TestCase):
+    """2026-12-14 (codex freeze-runbook item 4): the freeze envelope is fsynced before its exclusive link, and its
+    directory after, so a crash cannot leave a linked but empty or partial protocol-freeze.json."""
+
+    def test_record_fsync_link_then_directory_fsync(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        import cpu_protocol as cp
+        from protocol import checksum
+        events, fsync, link = [], os.fsync, os.link
+        def tracked_fsync(fd):
+            target = Path(os.readlink(f"/proc/self/fd/{fd}"))
+            events.append(("fsync-dir" if target.is_dir() else "fsync-file", target))
+            fsync(fd)
+        def tracked_link(src, dst):
+            events.append(("link", Path(dst)))
+            link(src, dst)
+        with TemporaryDirectory() as tmp:
+            results = Path(tmp)
+            freeze = results/"protocol-freeze.json"
+            amendment = cp.relative(cp.AMENDMENT)
+            with patch.object(cp, "FREEZE", freeze), patch.object(cp, "PROFILE", SimpleNamespace(name="cpu")), \
+                    patch.object(cp, "freeze_inputs", lambda dev: dict(files={amendment: "a"*64}, source_identity={})), \
+                    patch.object(cp, "source_manifest_prefix", lambda: dict(bytes=0, sha256="0"*64)), \
+                    patch.object(cp.os, "fsync", tracked_fsync), patch.object(cp.os, "link", tracked_link):
+                cp.freeze("a"*64, "record.md")
+                with self.assertRaises(FileExistsError):
+                    cp.freeze("a"*64, "record.md")
+            kinds = [k for k, _ in events]
+            self.assertEqual(kinds[:3], ["fsync-file", "link", "fsync-dir"])
+            self.assertEqual(events[1][1], freeze)
+            self.assertEqual(events[2][1], results)
+            self.assertNotEqual(events[0][1], freeze)                    # the staged copy, before the link
+            envelope = json.loads(freeze.read_text())
+            self.assertEqual(envelope["sha256"], checksum(envelope["record"]))
+            self.assertEqual(sorted(p.name for p in results.iterdir()), ["protocol-freeze.json"])
+
+
 class StagedDiskGate(unittest.TestCase):
     """2026-12-13 (.state/codex/c-space2.out item 2): space_needed charges a loop path's physical bytes to the file
     system holding the loop's image: root for /srv/rnd/z, /data for /srv/rnd/zd (both directories once matched the

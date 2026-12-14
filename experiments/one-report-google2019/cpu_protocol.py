@@ -13,7 +13,19 @@ and both verifiers recompute and bind it; the pilot's own precision.md is the le
     python3 -B cpu_protocol.py precision
     python3 -B cpu_protocol.py freeze --approved-amendment-sha256 HEX --development-record PATH
     python3 -B cpu_protocol.py verify
-    python3 -B cpu_protocol.py confirm [--retry REASON]
+    python3 -B cpu_protocol.py confirm [--retry REASON]     (single-pass freezes only; the CLI freeze is staged)
+    python3 -B cpu_protocol.py stage fit b|c [--retry REASON]
+    python3 -B cpu_protocol.py reduce-fit
+    python3 -B cpu_protocol.py open-campaign --evidence-commit EVID --review-commit REVIEW
+    python3 -B cpu_protocol.py stage evaluate d..h --campaign-evidence CAMPAIGN_EVID [--retry REASON]
+    python3 -B cpu_protocol.py ready CELL [--campaign-evidence CAMPAIGN_EVID] [--audit]
+    python3 -B cpu_protocol.py verify-staged [--campaign-evidence CAMPAIGN_EVID]
+    python3 -B cpu_protocol.py finalize --campaign-evidence CAMPAIGN_EVID
+    python3 -B cpu_protocol.py verify-final --campaign-evidence CAMPAIGN_EVID
+
+The freeze also binds the d-h source identities (each cell's public source listing and downloader rows); the
+campaign must carry the same map. The staged stages are normally run through ops/cpu-confirm.sh (fit, open,
+prepare, evaluate, finalize), which adds the revision, review, placement and live-space checks.
 
 confirm replays b-h once (b-c fit, d-h evaluated) and publishes results/confirmation with the amended evaluator's
 decision record over cells d-h. A claim file is created before any outcome is opened; a second attempt needs
@@ -146,10 +158,17 @@ def freeze_inputs(development_record):
         raise ValueError("the development record must be a dated log (YYYY-MM-DD entries)")
     return dict(schema=SCHEMA, scope="cpu", chains=dict(cpu=cpu_chain()), assignment=ASSIGNMENT,
                 files=files, rule=rule(), development_record=dict(path=relative(dev), sha256=digest(dev)),
-                precision=precision_binding())
+                precision=precision_binding(), source_identity=source_identities())
 
 
-def freeze(approved_amendment, development_record):
+MODES = ("staged", "single-pass")
+
+
+def freeze(approved_amendment, development_record, mode="staged"):
+    """The CLI writes the staged format only (codex review6 item 3: the single pass would bypass the reviewed
+    campaign). mode="single-pass" exists for the fixture that checks staged results equal the single pass."""
+    if mode not in MODES:
+        raise ValueError(f"unknown confirmation mode {mode!r}")
     if FREEZE.exists():
         raise FileExistsError(FREEZE)
     if PROFILE.name != "cpu":
@@ -158,12 +177,12 @@ def freeze(approved_amendment, development_record):
     if approved_amendment != record["files"][relative(AMENDMENT)]:
         raise ValueError("supply the maintainer-approved amendment SHA-256")
     record.update(approved_amendment_sha256=approved_amendment, downloader_manifest=source_manifest_prefix(),
+                  confirmation_mode=mode,
                   frozen_utc=datetime.now(timezone.utc).isoformat(),
                   dirty=bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=EXPERIMENT)))
-    with TemporaryDirectory(dir=RESULTS) as tmp:
-        staged = Path(tmp)/"record"
-        writejson(staged, dict(record=record, sha256=checksum(record)))
-        os.link(staged, FREEZE)  # atomic, never replaces an existing freeze of either kind
+    # Durable and atomic: the record is fsynced before its exclusive link, the directory entry after it. The link
+    # never replaces an existing freeze of either kind.
+    publish_json(FREEZE, dict(record=record, sha256=checksum(record)))
     return FREEZE
 
 
@@ -344,6 +363,8 @@ def confirm(retry=None):
     freeze_digest, scope = verify_freeze()
     if scope != "cpu":
         raise ValueError("use protocol.py confirm for a two-resource freeze")
+    if read(FREEZE)["record"].get("confirmation_mode") != "single-pass":
+        raise ValueError("this freeze is confirmed in staged mode only (ops/cpu-confirm.sh); the single pass is disabled")
     if CONFIRMATION.exists():
         raise FileExistsError(CONFIRMATION)
     with exclusive() as lock:
@@ -402,6 +423,10 @@ def confirm(retry=None):
 # after use and seals its part before the snapshot may be evicted. The decisions equal the single pass
 # (test_staged.py; test_protocol.py cpu_scope), except summary.json's input_sha256, which in staged mode is the
 # SHA-256 of the ordered per-cell row digests.
+# 2026-12-14 (codex freeze-runbook item 4, review5 item 5): the launcher (before its claim), the child scorer, ready,
+# verify-staged and finalize share validate_campaign / admit_evaluation / check_part: the committed campaign digest,
+# the freeze and its source identities, the canonical fit, the sealed b-c parts and receipts, each part's kind,
+# freeze and attempt against the stage log, each evaluation part's fit, and d->h order from the sealed prior parts.
 
 STAGED = RESULTS/"staged"
 STAGE_LOG = STAGED/"stages.log"
@@ -462,6 +487,8 @@ def verify_staged():
         raise ValueError("protocol freeze record hash differs")
     if record.get("schema") != SCHEMA or record.get("scope") != "cpu" or PROFILE.name != "cpu":
         raise ValueError("staged confirmation needs a CPU-scope freeze and ONE_REPORT_RESOURCE=cpu")
+    if record.get("confirmation_mode") != "staged":
+        raise ValueError("this freeze is not in the staged mode")
     if record["approved_amendment_sha256"] != digest(AMENDMENT):
         raise ValueError("approved amendment differs")
     manifest = record["downloader_manifest"]
@@ -476,6 +503,13 @@ def verify_staged():
     for key, value in current.items():
         if record.get(key) != value:
             raise ValueError(f"protocol freeze mismatch: {key}")
+    # The d-h source identities were recomputed by the full verifier when the freeze was made; the light verifier
+    # does not need d-h listings live (a sealed cell's data may be rotated), so it checks their shape only. They are
+    # compared with the live listings when the campaign opens and when each cell is prepared and evaluated.
+    identities = record.get("source_identity")
+    if (not isinstance(identities, dict) or set(identities) != set(EVAL_CELLS)
+            or any(not isinstance(v, dict) or set(v) != {"source_inventory", "input_manifest"} for v in identities.values())):
+        raise ValueError("protocol freeze mismatch: source_identity")
     return envelope["sha256"]
 
 
@@ -529,6 +563,11 @@ def source_identity(cell):
     return dict(source_inventory=sha256(data).hexdigest(), input_manifest=sha256(rows.getvalue().encode()).hexdigest())
 
 
+def source_identities():
+    """The d-h source identities bound at freeze: each cell's public listing and downloader rows."""
+    return {c: source_identity(c) for c in EVAL_CELLS}
+
+
 def check_sources(cell):
     """An evaluation cell must use the sources pinned when the campaign opened, and its audit must have read them."""
     pinned = read(CAMPAIGN)["sources"][cell]
@@ -552,6 +591,207 @@ def sealed_part(cell):
     return record
 
 
+# Git evidence (codex review6 items 3-4). The freeze packet research/evidence/<name>/ is committed in a descendant of
+# the execution revision (EVID); the review is a later commit that only adds <packet>/review.json (REVIEW); the
+# campaign evidence commit (CAMPAIGN_EVID) descends from REVIEW and only adds campaign.json, its checksum and the
+# staged digest summary (staged-digests.json, all three required) to the same packet, so every reviewed file stays
+# byte-for-byte. Opening needs EVID and REVIEW; every evaluation, ready, verify-staged --campaign-evidence, finalize
+# and verify-final need CAMPAIGN_EVID, whose committed campaign.json must be the live one: its digest is the committed
+# campaign digest, and the committed staged-digests.json must hold the campaign's opening digests (opening_digests).
+COMMIT = re.compile(r"[0-9a-f]{40}")
+EVIDENCE = "research/evidence"
+FREEZE_PACKET = {"protocol-freeze.json", "execution-revision.txt", "freeze-record.sha256", "protocol-freeze.json.sha256"}
+CAMPAIGN_PACKET = ("campaign.json", "campaign.json.sha256", "staged-digests.json")
+REVIEW_FIELDS = ("reviewer", "source", "utc")
+
+
+def git(*args):
+    result = subprocess.run(["git", *args], cwd=EXPERIMENT, capture_output=True)
+    if result.returncode:
+        raise ValueError(f"git {' '.join(args)}: {result.stderr.decode(errors='replace').strip()}")
+    return result.stdout
+
+
+def full_commit(value, what):
+    """A full commit id naming an existing commit (no refs or abbreviations: the records keep exact ids)."""
+    if not isinstance(value, str) or not COMMIT.fullmatch(value):
+        raise ValueError(f"the {what} must be a full lower-case commit id")
+    if git("rev-parse", "--verify", f"{value}^{{commit}}").decode().strip() != value:
+        raise ValueError(f"the {what} {value} is not a commit")
+    return value
+
+
+def descends(ancestor, commit):
+    return subprocess.run(["git", "merge-base", "--is-ancestor", ancestor, commit], cwd=EXPERIMENT,
+                          capture_output=True).returncode == 0
+
+
+def changes(old, new):
+    """[(status, path)] between two commits, renames as delete + add."""
+    lines = git("diff", "--name-status", "--no-renames", "-z", old, new).decode().split("\0")
+    return [(lines[i], lines[i + 1]) for i in range(0, len(lines) - 1, 2)]
+
+
+def freeze_evidence(evidence_commit, review_commit):
+    """Validate the committed freeze packet and its review against the live freeze. Returns the packet path."""
+    full_commit(evidence_commit, "evidence commit")
+    full_commit(review_commit, "review commit")
+    envelope = read(FREEZE)
+    revision = envelope["record"]["chains"]["cpu"]["revision"]
+    if evidence_commit == revision or not descends(revision, evidence_commit):
+        raise ValueError("the evidence commit must be a descendant of the execution revision")
+    found = [n for n in git("ls-tree", "-r", "--name-only", "-z", evidence_commit, "--", EVIDENCE).decode().split("\0")
+             if re.fullmatch(rf"{EVIDENCE}/[^/]+/protocol-freeze\.json", n)]
+    if len(found) != 1:
+        raise ValueError("the evidence commit must hold exactly one freeze packet")
+    packet = found[0].rsplit("/", 1)[0]
+    shown = {n: git("show", f"{evidence_commit}:{packet}/{n}") for n in sorted(FREEZE_PACKET)}
+    if (shown["protocol-freeze.json"] != FREEZE.read_bytes()
+            or shown["execution-revision.txt"].decode().strip() != revision
+            or shown["freeze-record.sha256"].decode().strip() != envelope["sha256"]
+            or shown["protocol-freeze.json.sha256"].decode() != f"{digest(FREEZE)}  protocol-freeze.json\n"):
+        raise ValueError(f"the committed freeze packet {packet} differs from the live freeze")
+    if review_commit == evidence_commit or not descends(evidence_commit, review_commit):
+        raise ValueError("the review commit must be a descendant of the evidence commit")
+    if changes(evidence_commit, review_commit) != [("A", f"{packet}/review.json")]:
+        raise ValueError(f"the review commit must only add {packet}/review.json")
+    review = json.loads(git("show", f"{review_commit}:{packet}/review.json"))
+    expected = dict(evidence_commit=evidence_commit, execution_revision=revision, freeze_sha256=envelope["sha256"],
+                    decision="GO")
+    if any(review.get(k) != v for k, v in expected.items()) or not all(
+            isinstance(review.get(k), str) and review[k].strip() for k in REVIEW_FIELDS):
+        raise ValueError("review.json does not approve this evidence commit, execution revision and freeze")
+    return packet
+
+
+def campaign_evidence(campaign_commit):
+    """Validate the committed campaign against the live one and its reviewed freeze packet; returns its digest."""
+    if not CAMPAIGN.is_file():
+        raise ValueError("open the campaign before evaluating d-h")
+    campaign = read(CAMPAIGN)
+    packet = freeze_evidence(campaign.get("evidence_commit"), campaign.get("review_commit"))
+    review = campaign["review_commit"]
+    full_commit(campaign_commit, "campaign evidence commit")
+    if campaign_commit == review or not descends(review, campaign_commit):
+        raise ValueError("the campaign evidence commit must be a descendant of the review commit")
+    added = changes(review, campaign_commit)
+    if sorted(added) != sorted(("A", f"{packet}/{n}") for n in CAMPAIGN_PACKET):
+        raise ValueError(f"the campaign evidence commit must only add {', '.join(CAMPAIGN_PACKET)} to {packet}")
+    committed = git("show", f"{campaign_commit}:{packet}/campaign.json")
+    if committed != CAMPAIGN.read_bytes():
+        raise ValueError("the live campaign.json differs from the committed campaign")
+    found = sha256(committed).hexdigest()
+    if git("show", f"{campaign_commit}:{packet}/campaign.json.sha256").decode() != f"{found}  campaign.json\n":
+        raise ValueError("the committed campaign checksum differs")
+    try:
+        summary = json.loads(git("show", f"{campaign_commit}:{packet}/staged-digests.json"))
+    except json.JSONDecodeError:
+        summary = None
+    opening_digests(summary, campaign, found)
+    return found
+
+
+OPENING_DIGESTS = {"verification", "freeze_sha256", "revision", "parts", "receipts", "fit_sha256", "campaign_sha256",
+                   "stage_log_sha256", "evidence_commit", "review_commit"}
+
+
+def opening_digests(summary, campaign, campaign_sha256):
+    """staged-digests.json: the local verify-staged summary taken when the campaign opened (ops/cpu-confirm.sh open).
+    Its freeze, campaign, fit and b-c part digests and receipts must be the campaign's, with no evaluation part."""
+    envelope = read(FREEZE)
+    expected = dict(verification="local", freeze_sha256=envelope["sha256"],
+                    revision=envelope["record"]["chains"]["cpu"]["revision"], parts=campaign["development_parts"],
+                    receipts=campaign["development_receipts"], fit_sha256=campaign["fit_sha256"],
+                    campaign_sha256=campaign_sha256, evidence_commit=campaign["evidence_commit"],
+                    review_commit=campaign["review_commit"])
+    if not isinstance(summary, dict) or set(summary) != OPENING_DIGESTS:
+        raise ValueError("the committed staged-digests.json has an unexpected layout")
+    wrong = sorted(k for k, v in expected.items() if summary[k] != v)
+    if wrong:
+        raise ValueError(f"the committed staged-digests.json differs from the opened campaign: {', '.join(wrong)}")
+
+
+STAGE_KIND = {**{c: "fit-cell" for c in FIT_CELLS}, **{c: "evaluate-cell" for c in EVAL_CELLS}}
+CAMPAIGN_KEYS = {"utc", "freeze_sha256", "fit_sha256", "development_parts", "development_receipts",
+                 "evaluation_cells", "planned_sources", "sources", "evidence_commit", "review_commit"}
+
+
+def check_part(cell, freeze_digest, fit_sha256=None, campaign_sha256=None):
+    """A sealed part checked against the stage log: its kind, freeze, attempt and receipt must be those of the cell's
+    last logged attempt, and an evaluation part must have used the campaign's fit (codex freeze-runbook item 4)."""
+    record = sealed_part(cell)
+    kind = STAGE_KIND[cell]
+    meta = read(part_dir(cell)/"part.json")
+    if (record.get("stage"), record.get("freeze_sha256")) != (kind, freeze_digest) or (
+            meta.get("stage"), meta.get("cell"), meta.get("freeze_sha256")) != (kind, cell, freeze_digest):
+        raise ValueError(f"staged part for {cell} is of another kind or freeze")
+    mine = [e for e in stage_log() if e["cell"] == cell]
+    last = mine[-1] if mine else {}
+    if (last.get("attempt"), last.get("stage"), last.get("freeze_sha256"), last.get("receipt")) != (
+            record.get("attempt"), kind, freeze_digest, record.get("receipt")):
+        raise ValueError(f"staged part for {cell} is not its last logged attempt")
+    if kind == "evaluate-cell":
+        if fit_sha256 is None or meta.get("fit_sha256") != fit_sha256 or last.get("fit_sha256") != fit_sha256:
+            raise ValueError(f"the evaluation part for {cell} used a different fit")
+        if campaign_sha256 is not None and last.get("campaign_sha256") != campaign_sha256:
+            raise ValueError(f"the evaluation part for {cell} ran under a different campaign")
+    return record
+
+
+def validate_campaign(freeze_digest, committed=None):
+    """The campaign as the stage launcher, the child scorer, `ready`, `verify-staged` and finalize check it: the
+    committed digest (when given), the verified freeze, its source identities, the canonical fit, and the sealed b-c
+    parts and receipts it opened with; every evaluation logged so far ran under this campaign. Returns
+    (campaign, digest)."""
+    if not CAMPAIGN.is_file():
+        raise ValueError("open the campaign before evaluating d-h")
+    found = digest(CAMPAIGN)
+    if committed is not None and found != committed:
+        raise ValueError("campaign.json differs from the committed campaign digest")
+    campaign = read(CAMPAIGN)
+    record = read(FREEZE)["record"]
+    if set(campaign) != CAMPAIGN_KEYS or campaign["evaluation_cells"] != list(EVAL_CELLS):
+        raise ValueError("campaign.json has an unexpected layout")
+    if campaign["freeze_sha256"] != freeze_digest:
+        raise ValueError("campaign differs from the freeze")
+    if campaign["sources"] != record["source_identity"]:
+        raise ValueError("campaign source identities differ from the freeze's")
+    if campaign["planned_sources"] != planned_sources(record):
+        raise ValueError("campaign planning sources differ from the freeze's")
+    if not FIT.is_file() or campaign["fit_sha256"] != digest(FIT):
+        raise ValueError("campaign differs from the fit")
+    if ({c: digest(part_dir(c)/"complete.json") for c in FIT_CELLS} != campaign["development_parts"]
+            or {c: sealed_part(c)["receipt"] for c in FIT_CELLS} != campaign["development_receipts"]):
+        raise ValueError("the b-c parts differ from those the campaign opened with")
+    for c in FIT_CELLS:
+        check_part(c, freeze_digest)
+    check_fit()
+    if any(e.get("campaign_sha256") != found for e in stage_log() if e["stage"] == "evaluate-cell"):
+        raise ValueError("an evaluation stage ran under a different campaign")
+    return campaign, found
+
+
+def admit_evaluation(cell, freeze_digest, committed):
+    """Shared admission of an evaluation cell: a valid campaign, d..cell-1 sealed in order with the campaign's fit, no
+    later cell attempted, and the cell's live source listing and downloader rows equal to the campaign's."""
+    campaign, found = validate_campaign(freeze_digest, committed)
+    at = EVAL_CELLS.index(cell)
+    for c in EVAL_CELLS[:at]:
+        if not (part_dir(c)/"complete.json").is_file():
+            raise ValueError(f"evaluate d-h in order: {c} has no sealed part before {cell}")
+        check_part(c, freeze_digest, campaign["fit_sha256"], found)
+    later = EVAL_CELLS[at + 1:]
+    if any(e["cell"] in later for e in stage_log()) or any((STAGED/c).exists() for c in later):
+        raise ValueError(f"evaluate d-h in order: a cell after {cell} was already attempted")
+    if source_identity(cell) != campaign["sources"][cell]:
+        raise ValueError(f"{cell} source listing or input manifest differs from the campaign's")
+    return campaign, found
+
+
+def planned_sources(record):
+    return {c: record["chains"]["cpu"]["evidence_sha256"][f"funnel-local/{c}/candidate-binding.json"] for c in EVAL_CELLS}
+
+
 def check_stage(stage, cell, fit_path):
     """Called by run.py --stage: only the live, locked stage entry may score this cell, once."""
     freeze_digest = verify_staged()
@@ -573,13 +813,19 @@ def check_stage(stage, cell, fit_path):
         raise ValueError(refused) from None
     os.register_at_fork(after_in_child=lambda: os.close(fd))
     entry = entries[-1]
-    if entry["receipt"] != receipt(cell):
-        raise ValueError(f"{cell} audit receipt changed after the stage claim")
+    if entry["receipt"] != receipt(cell) or entry["freeze_sha256"] != freeze_digest:
+        raise ValueError(f"{cell} audit receipt or freeze changed after the stage claim")
     if stage == "evaluate-cell":
-        campaign = read(CAMPAIGN)
-        if Path(fit_path).resolve() != FIT.resolve() or digest(FIT) != campaign["fit_sha256"]:
+        # The launcher's admission, repeated by the scorer against the campaign evidence it claimed under.
+        if campaign_evidence(entry.get("campaign_evidence")) != entry.get("campaign_sha256"):
+            raise ValueError("the committed campaign differs from the stage claim's")
+        campaign, _ = admit_evaluation(cell, freeze_digest, entry["campaign_sha256"])
+        if (Path(fit_path).resolve() != FIT.resolve() or digest(FIT) != campaign["fit_sha256"]
+                or entry.get("fit_sha256") != campaign["fit_sha256"]):
             raise ValueError("evaluation must use the campaign's fit")
         check_sources(cell)
+    elif FIT.exists() or CAMPAIGN.exists():
+        raise ValueError("a fit stage cannot score after the fit is reduced or the campaign opened")
     try:
         with (STAGED/cell/f"attempt-{entry['attempt']}"/"scorer").open("x") as f:
             f.write(f"{os.getpid()}\n")
@@ -766,21 +1012,24 @@ def exclude_single_pass():
         raise ValueError("a single-pass confirmation exists; staged confirmation is excluded")
 
 
-def stage(kind, cell, retry=None):
-    """Run one stage: kind "fit" (b, c) or "evaluate" (d..h, after open-campaign)."""
+def stage(kind, cell, retry=None, campaign_commit=None):
+    """Run one stage: kind "fit" (b, c) or "evaluate" (d..h, after open-campaign, with the campaign evidence
+    commit). Every check that can refuse runs before the claim is logged."""
     run_stage = dict(fit="fit-cell", evaluate="evaluate-cell")[kind]
     if cell not in (FIT_CELLS if kind == "fit" else EVAL_CELLS):
         raise ValueError(f"{kind} does not take cell {cell}")
+    if (kind == "evaluate") != (campaign_commit is not None):
+        raise ValueError("evaluate needs --campaign-evidence (the campaign evidence commit); fit takes none")
     freeze_digest = verify_staged()
     with exclusive() as lock:
         # Under the lock, so a concurrent single pass and this stage cannot both pass the mode exclusion.
         exclude_single_pass()
-        if kind == "fit" and FIT.exists():
+        if kind == "fit" and (FIT.exists() or CAMPAIGN.exists()):
             raise ValueError("the fit is already reduced")
-        if kind == "evaluate" and not CAMPAIGN.exists():
-            raise ValueError("open the campaign before evaluating d-h")
         if part_dir(cell).exists():
             raise FileExistsError(part_dir(cell))
+        campaign_sha256 = campaign_evidence(campaign_commit) if kind == "evaluate" else None
+        campaign = admit_evaluation(cell, freeze_digest, campaign_sha256)[0] if kind == "evaluate" else None
         if not STAGED.exists():
             STAGED.mkdir()
             fsync_dir(RESULTS)
@@ -800,14 +1049,18 @@ def stage(kind, cell, retry=None):
         protocol.audited(cell)  # validate the receipt against its snapshot before binding it
         disk_gate(cell)
         current = receipt(cell)
+        fit_sha256 = campaign["fit_sha256"] if campaign else None
         opened = [e for e in mine if (STAGED/cell/f"failed-{e['attempt']}"/"opened").exists()]
         if opened and current != opened[0]["receipt"]:
             raise ValueError(f"{cell} audit receipt changed after its outcomes were opened")
+        if opened and (freeze_digest, fit_sha256, campaign_sha256) != (
+                opened[0]["freeze_sha256"], opened[0]["fit_sha256"], opened[0].get("campaign_sha256")):
+            raise ValueError(f"{cell} freeze, fit or campaign changed after its outcomes were opened")
         token = secrets.token_hex(32)
         attempt = len(mine) + 1
         entry = dict(utc=datetime.now(timezone.utc).isoformat(), stage=run_stage, cell=cell, attempt=attempt,
-                     retry=retry, freeze_sha256=freeze_digest, receipt=current,
-                     fit_sha256=digest(FIT) if kind == "evaluate" else None, token_sha256=token_digest(token))
+                     retry=retry, freeze_sha256=freeze_digest, receipt=current, fit_sha256=fit_sha256,
+                     campaign_sha256=campaign_sha256, campaign_evidence=campaign_commit, token_sha256=token_digest(token))
         write_log(STAGE_LOG, entries + [entry])
         work = STAGED/cell/f"attempt-{attempt}"
         work.mkdir(mode=0o700)
@@ -827,6 +1080,8 @@ def stage(kind, cell, retry=None):
             if receipt(cell) != current or verify_staged() != freeze_digest:
                 raise ValueError("receipt or freeze changed during the stage")
             if kind == "evaluate":
+                if part.get("fit_sha256") != fit_sha256 or digest(CAMPAIGN) != campaign_sha256:
+                    raise ValueError("the evaluation part used a different fit or campaign")
                 check_sources(cell)
             files = [q for q in out.rglob("*") if q.is_file()]
             for q in files:  # the payload is durable before the part is sealed and published
@@ -877,30 +1132,111 @@ def check_fit():
 
 
 def reduce_staged_fit():
-    verify_staged()
+    freeze_digest = verify_staged()
     with exclusive():
         exclude_single_pass()
+        for c in FIT_CELLS:
+            check_part(c, freeze_digest)
         publish_json(FIT, derived_fit())
     return FIT
 
 
-def open_campaign():
+def open_campaign(evidence_commit, review_commit):
     """The single opening of d-h: binds the freeze, the fit and the b-c parts before any d-h outcome is scored.
-    The d-h candidates, bindings, extraction recipe and manifest prefix are fixed by the freeze chain; each
-    cell's source listing and input manifest rows are pinned here, and each evaluation stage checks them."""
+    The d-h candidates, bindings, extraction recipe and manifest prefix are fixed by the freeze chain, and so are
+    each cell's source listing and input manifest rows (source_identity): the live ones must still equal them here,
+    and each evaluation stage checks them again. ops/cpu-confirm.sh open passes the freeze evidence commit and the
+    commit recording its review (both required and validated: freeze_evidence), which the campaign keeps."""
     freeze_digest = verify_staged()
+    freeze_evidence(evidence_commit, review_commit)
     with exclusive():
         exclude_single_pass()
+        if CAMPAIGN.exists():
+            raise FileExistsError(CAMPAIGN)
+        freeze_evidence(evidence_commit, review_commit)   # under the lock, immediately before publication
+        frozen = read(FREEZE)["record"]
+        for c in FIT_CELLS:
+            check_part(c, freeze_digest)
         check_fit()
+        if any(e["stage"] == "evaluate-cell" for e in stage_log()):
+            raise ValueError("an evaluation stage was logged before the campaign opened")
+        live = source_identities()
+        changed = [c for c in EVAL_CELLS if live[c] != frozen["source_identity"][c]]
+        if changed:
+            raise ValueError(f"source listing or input manifest of {', '.join(changed)} differs from the freeze's")
         record = dict(utc=datetime.now(timezone.utc).isoformat(), freeze_sha256=freeze_digest, fit_sha256=digest(FIT),
                       development_parts={c: digest(part_dir(c)/"complete.json") for c in FIT_CELLS},
                       development_receipts={c: sealed_part(c)["receipt"] for c in FIT_CELLS},
-                      evaluation_cells=list(EVAL_CELLS),
-                      planned_sources={c: read(FREEZE)["record"]["chains"]["cpu"]["evidence_sha256"][
-                          f"funnel-local/{c}/candidate-binding.json"] for c in EVAL_CELLS},
-                      sources={c: source_identity(c) for c in EVAL_CELLS})
+                      evaluation_cells=list(EVAL_CELLS), planned_sources=planned_sources(frozen),
+                      sources=frozen["source_identity"], evidence_commit=evidence_commit, review_commit=review_commit)
         publish_json(CAMPAIGN, record)
     return CAMPAIGN
+
+
+def ready(cell, campaign_commit=None, audit=False):
+    """Every check a stage of this cell makes before its claim, without claiming: for ops/cpu-confirm.sh before it
+    downloads, audits or scores. With audit, the cell's published audit is validated too (and, for d-h, read the
+    campaign's sources)."""
+    freeze_digest = verify_staged()
+    if cell not in STAGE_KIND:
+        raise ValueError(f"no stage takes cell {cell}")
+    exclude_single_pass()
+    if part_dir(cell).exists():
+        raise FileExistsError(part_dir(cell))
+    if cell in FIT_CELLS:
+        if campaign_commit is not None:
+            raise ValueError("a fit cell takes no campaign evidence")
+        if FIT.exists() or CAMPAIGN.exists():
+            raise ValueError("the fit is already reduced")
+    else:
+        if campaign_commit is None:
+            raise ValueError("an evaluation cell needs --campaign-evidence (the campaign evidence commit)")
+        admit_evaluation(cell, freeze_digest, campaign_evidence(campaign_commit))
+    if audit:
+        protocol.audited(cell)
+        if cell in EVAL_CELLS:
+            check_sources(cell)
+    return freeze_digest
+
+
+def staged_state(campaign_commit=None):
+    """verify-staged: the light freeze verification and every staged record that exists (sealed parts against the
+    stage log, the fit, the campaign, d-h order), without any cell's snapshot, so it still runs after cold rotation.
+    Returns digests only: no outcome is read. Without campaign evidence it is a local verification (labelled so), as
+    `ops/cpu-confirm.sh open` records it before the campaign commit exists; once any evaluation attempt exists, it
+    needs the committed campaign evidence."""
+    freeze_digest = verify_staged()
+    if campaign_commit is None and (any(e["cell"] in EVAL_CELLS for e in stage_log())
+                                    or any((STAGED/c).exists() for c in EVAL_CELLS)):
+        raise ValueError("evaluation attempts exist: verify-staged needs --campaign-evidence (the campaign evidence commit)")
+    state = dict(verification="local" if campaign_commit is None else "committed",
+                 freeze_sha256=freeze_digest, revision=read(FREEZE)["record"]["chains"]["cpu"]["revision"],
+                 parts={}, receipts={}, fit_sha256=None, campaign_sha256=None,
+                 stage_log_sha256=digest(STAGE_LOG) if STAGE_LOG.exists() else None)
+    for c in FIT_CELLS:
+        if part_dir(c).exists():
+            state["receipts"][c] = check_part(c, freeze_digest)["receipt"]
+            state["parts"][c] = digest(part_dir(c)/"complete.json")
+    if FIT.exists():
+        check_fit()
+        state["fit_sha256"] = digest(FIT)
+    campaign = None
+    if CAMPAIGN.exists():
+        committed = campaign_evidence(campaign_commit) if campaign_commit is not None else None
+        campaign, state["campaign_sha256"] = validate_campaign(freeze_digest, committed)
+        state.update(evidence_commit=campaign["evidence_commit"], review_commit=campaign["review_commit"])
+    elif campaign_commit is not None:
+        raise ValueError("open the campaign before evaluating d-h")
+    gap = None
+    for c in EVAL_CELLS:
+        if not part_dir(c).exists():
+            gap = gap or c
+            continue
+        if campaign is None or gap:
+            raise ValueError(f"evaluate d-h in order: {c} is sealed but {gap or 'the campaign'} is not")
+        state["receipts"][c] = check_part(c, freeze_digest, campaign["fit_sha256"], state["campaign_sha256"])["receipt"]
+        state["parts"][c] = digest(part_dir(c)/"complete.json")
+    return state
 
 
 def concatenate(paths, target):
@@ -940,28 +1276,54 @@ class RecordsUnpickler(__import__("pickle").Unpickler):
         return super().find_class("run" if module == "__main__" else module, name)
 
 
-def finalize():
-    """Assemble the sealed d-h parts, report once, evaluate once, publish results/confirmation."""
+def verify_confirmation(campaign_commit):
+    """The published results/confirmation for this committed campaign: the campaign evidence, the freeze and campaign
+    digests, the fit, all seven sealed part digests, and every file hash in the final seal (no file missing, added or
+    changed). finalize's last step and `verify-final` (ops/cpu-confirm.sh finalize, for an existing result too) both
+    run it. Returns the digest of confirmation.json."""
     freeze_digest = verify_staged()
-    campaign = read(CAMPAIGN)
-    if campaign["freeze_sha256"] != freeze_digest or campaign["fit_sha256"] != digest(FIT):
-        raise ValueError("campaign differs from the freeze or the fit")
+    committed = campaign_evidence(campaign_commit)
+    campaign, campaign_sha256 = validate_campaign(freeze_digest, committed)
+    seal = CONFIRMATION/"confirmation.json"
+    if CONFIRMATION.is_symlink() or not CONFIRMATION.is_dir() or seal.is_symlink() or not seal.is_file():
+        raise ValueError("results/confirmation holds no final seal")
+    for c in EVAL_CELLS:
+        check_part(c, freeze_digest, campaign["fit_sha256"], campaign_sha256)
+    record = read(seal)
+    expected = dict(scope="cpu-staged", freeze_sha256=freeze_digest, campaign_sha256=campaign_sha256,
+                    campaign_evidence=campaign_commit, fit_sha256=campaign["fit_sha256"],
+                    parts={c: digest(part_dir(c)/"complete.json") for c in FIT_CELLS + EVAL_CELLS})
+    wrong = sorted(k for k, v in expected.items() if record.get(k) != v)
+    if wrong:
+        raise ValueError(f"the final seal differs from this campaign and its parts: {', '.join(wrong)}")
+    found = list(CONFIRMATION.rglob("*"))
+    if any(q.is_symlink() for q in found):
+        raise ValueError("results/confirmation holds a symbolic link")
+    if record.get("files") != protocol.hashes(CONFIRMATION, [q for q in found if q.is_file() and q != seal]):
+        raise ValueError("results/confirmation differs from the file hashes in its final seal")
+    return digest(seal)
+
+
+def finalize(campaign_commit):
+    """Assemble the sealed d-h parts, report once, evaluate once, publish results/confirmation, then verify it as
+    verify-final does."""
+    freeze_digest = verify_staged()
     if CONFIRMATION.exists():
         raise FileExistsError(CONFIRMATION)
+    committed = campaign_evidence(campaign_commit)
+    campaign, campaign_sha256 = validate_campaign(freeze_digest, committed)   # the checks every evaluation stage made
     parts = {c: sealed_part(c) for c in FIT_CELLS + EVAL_CELLS}
-    if ({c: digest(part_dir(c)/"complete.json") for c in FIT_CELLS} != campaign["development_parts"]
-            or {c: parts[c]["receipt"] for c in FIT_CELLS} != campaign["development_receipts"]):
-        raise ValueError("the b-c parts differ from those the campaign opened with")
-    check_fit()
+    for c in EVAL_CELLS:
+        check_part(c, freeze_digest, campaign["fit_sha256"], campaign_sha256)
     meta = {c: read(part_dir(c)/"part.json") for c in parts}
-    if any(meta[c]["fit_sha256"] != campaign["fit_sha256"] for c in EVAL_CELLS):
-        raise ValueError("an evaluation part used a different fit")
     copies = sum((part_dir(c)/name).stat().st_size for c in FIT_CELLS + EVAL_CELLS for name in
                  ["diagnostics.json"] + (["ledger.ndjson", *meta[c]["journals"].values()] if c in EVAL_CELLS else []))
     space_needed([(RESULTS, 1.1*copies, 1.1*copies)], "finalize")  # its assembled copy of every diagnostics and journal
     fit = read(FIT)
     profile = PROFILES["cpu"]
     with exclusive(), TemporaryDirectory(dir=RESULTS, prefix=".staged-final-") as tmp:
+        if CONFIRMATION.exists():   # under the lock, before anything is computed: finalize publishes once
+            raise FileExistsError(CONFIRMATION)
         out = Path(tmp)/"confirmation"
         target = out/"cpu"
         target.mkdir(parents=True)
@@ -998,15 +1360,18 @@ def finalize():
             raise ValueError("decision record covers different cells")
         if verify_staged() != freeze_digest or any(sealed_part(c) != parts[c] for c in parts):
             raise ValueError("freeze or parts changed during finalization")
+        if digest(CAMPAIGN) != campaign_sha256:
+            raise ValueError("the campaign changed during finalization")
         files = [q for q in out.rglob("*") if q.is_file()]
         writejson(out/"confirmation.json", dict(scope="cpu-staged", freeze_sha256=freeze_digest,
-                  campaign_sha256=digest(CAMPAIGN), fit_sha256=campaign["fit_sha256"],
+                  campaign_sha256=campaign_sha256, campaign_evidence=campaign_commit, fit_sha256=campaign["fit_sha256"],
                   parts={c: digest(part_dir(c)/"complete.json") for c in parts},
                   input_sha256_definition="sha256 of [[cell, row digest], ...] in b..h order",
                   primary=decisions["primary"],
                   sequence=[(c["contrast"], c["status"]) for c in decisions["contrasts"]],
                   files=protocol.hashes(out, files)))
         out.rename(CONFIRMATION)
+    verify_confirmation(campaign_commit)
     return CONFIRMATION
 
 
@@ -1024,10 +1389,24 @@ def main(argv=None):
     step.add_argument("kind", choices=["fit", "evaluate"])
     step.add_argument("cell")
     step.add_argument("--retry", help="reason for repeating an earlier attempt of this cell")
+    step.add_argument("--campaign-evidence", help="evaluate: the campaign evidence commit")
     commands.add_parser("reduce-fit")
-    commands.add_parser("open-campaign")
-    commands.add_parser("finalize")
+    opening = commands.add_parser("open-campaign")
+    opening.add_argument("--evidence-commit", required=True, help="the commit holding the freeze evidence packet")
+    opening.add_argument("--review-commit", required=True, help="the commit adding the freeze review")
+    check = commands.add_parser("ready", help="a stage's admission checks for CELL, without a claim")
+    check.add_argument("cell")
+    check.add_argument("--campaign-evidence", help="d-h: the campaign evidence commit")
+    check.add_argument("--audit", action="store_true", help="also validate the cell's published audit")
+    state = commands.add_parser("verify-staged", help="verify the freeze (light) and every staged record; JSON digests")
+    state.add_argument("--campaign-evidence", help="require the live campaign to be this commit's")
+    final = commands.add_parser("finalize")
+    final.add_argument("--campaign-evidence", required=True, help="the campaign evidence commit")
+    final_check = commands.add_parser("verify-final", help="verify results/confirmation against the committed campaign")
+    final_check.add_argument("--campaign-evidence", required=True, help="the campaign evidence commit")
     args = parser.parse_args(argv)
+    if args.command == "stage" and args.kind == "evaluate" and not args.campaign_evidence:
+        parser.error("stage evaluate needs --campaign-evidence")
     if args.command == "freeze":
         print(freeze(args.approved_amendment_sha256, args.development_record))
     elif args.command == "precision":
@@ -1035,13 +1414,19 @@ def main(argv=None):
     elif args.command == "verify":
         print(*verify_freeze())
     elif args.command == "stage":
-        print(stage(args.kind, args.cell, args.retry))
+        print(stage(args.kind, args.cell, args.retry, args.campaign_evidence))
     elif args.command == "reduce-fit":
         print(reduce_staged_fit())
     elif args.command == "open-campaign":
-        print(open_campaign())
+        print(open_campaign(args.evidence_commit, args.review_commit))
+    elif args.command == "ready":
+        print(ready(args.cell, args.campaign_evidence, args.audit))
+    elif args.command == "verify-staged":
+        print(json.dumps(staged_state(args.campaign_evidence), sort_keys=True))
     elif args.command == "finalize":
-        print(finalize())
+        print(finalize(args.campaign_evidence))
+    elif args.command == "verify-final":
+        print(verify_confirmation(args.campaign_evidence))
     else:
         print(confirm(args.retry))
 

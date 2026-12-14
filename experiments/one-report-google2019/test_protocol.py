@@ -154,8 +154,17 @@ class ProtocolTest(unittest.TestCase):
                 f"DATA_PATH={root}\nDATA_MIN_FREE_GB=1\nDATA_MAX_USED_GB=1000000\nROOT_MAX_USED_PCT=80\n")
             data = root/"data/google-clusterdata-2019/v3"
             data.mkdir(parents=True)
-            git = subprocess.check_output(["git","rev-parse","--absolute-git-dir"],cwd=EXPERIMENT,text=True).strip()
-            env = dict(os.environ,DUCKDB=str(CLI),GIT_DIR=git,
+            # 2026-12-14 (codex review6 item 3): the staged fixture commits freeze and campaign evidence. A private
+            # repository borrows this one's objects (alternates) with HEAD at this checkout's commit, so the fixture's
+            # commits and refs never enter the real repository.
+            common = subprocess.check_output(["git","rev-parse","--path-format=absolute","--git-common-dir"],
+                                             cwd=EXPERIMENT,text=True).strip()
+            head = subprocess.check_output(["git","rev-parse","HEAD"],cwd=EXPERIMENT,text=True).strip()
+            git = Path(tmp)/"git"
+            subprocess.run(["git","init","-q","--bare",git],check=True)
+            (git/"objects/info/alternates").write_text(f"{common}/objects\n")
+            subprocess.run(["git","--git-dir",git,"update-ref","--no-deref","HEAD",head],check=True)
+            env = dict(os.environ,DUCKDB=str(CLI),GIT_DIR=str(git),
                        GIT_WORK_TREE=subprocess.check_output(["git","rev-parse","--show-toplevel"],
                                                             cwd=EXPERIMENT,text=True).strip())
             def cmd(*args, error=None, resource="cpu"):
@@ -481,6 +490,11 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(json.loads(record)["record"]["scope"],"cpu")
         self.assertEqual(set(json.loads(record)["record"]["chains"]),{"cpu"})
         self.assertEqual(json.loads(record)["record"]["precision"]["contrast"],"cpu/E-class-Autopilot-style")
+        # 2026-12-14 (codex freeze-runbook item 4): the freeze binds the five d-h source identities.
+        identities = json.loads(record)["record"]["source_identity"]
+        self.assertEqual(sorted(identities),list("defgh"))
+        listing_d = root/"data/google-clusterdata-2019/v3/processed/d/source-inventory.tsv"
+        self.assertEqual(identities["d"]["source_inventory"],sha(listing_d))
         # One freeze of either kind: the legacy freezer refuses, its verifier rejects the CPU record.
         approved = sha(root/"research/design/memory-extension.md")
         cmd("freeze","--approved-design-sha256",approved,error="FileExistsError")
@@ -500,6 +514,10 @@ class ProtocolTest(unittest.TestCase):
             self.assertFalse((results/"confirmation").exists())
             self.assertFalse((results/"confirmation.claim").exists())
             path.write_bytes(before)
+        listing_before = listing_d.read_bytes()   # a still-valid but different d listing fails the full verifier
+        listing_d.write_bytes(listing_before+b"d\tinstance_usage\tinstance_usage-000000000998.parquet.gz\tAAAA\t1\n")
+        cpu("verify",error="protocol freeze mismatch: source_identity")
+        listing_d.write_bytes(listing_before)
         spread = results/"cpu/pilot-a-primary/dispersion.json"
         before = spread.read_bytes()
         spread.write_text(json.dumps(dict(json.loads(before),collections=99),indent=2,sort_keys=True)+"\n")
@@ -518,6 +536,15 @@ class ProtocolTest(unittest.TestCase):
             self.assertIn(error,result.stderr)
             self.assertFalse((root/"direct").exists())
         direct("only through cpu_protocol.py confirm")
+        # The CLI freeze is staged, so the single pass is disabled (codex review6 item 3). The single-pass checks below
+        # and the staged-equals-single comparison run on a single-pass freeze made for the fixture.
+        cpu("confirm",error="staged mode only")
+        freeze.unlink()
+        subprocess.run([sys.executable,"-B","-c","import cpu_protocol as c,sys; c.freeze(sys.argv[1],sys.argv[2],mode='single-pass')",
+                        sha(amendment),devrec],cwd=exp,env=dict(env,ONE_REPORT_RESOURCE="cpu"),check=True)
+        record = freeze.read_bytes()
+        self.assertEqual(json.loads(record)["record"]["confirmation_mode"],"single-pass")
+        cpu("stage","fit","b",error="not in the staged mode")
         cpu("confirm","--retry","nothing to repeat",error="unpublished claim")
         # An interrupted confirmation leaves its claim: repeating needs a stated reason and the same inputs.
         subprocess.run([sys.executable,"-B","-c","import cpu_protocol as c; c.claim(c.verify_freeze()[0],None,'lost')"],
@@ -625,6 +652,9 @@ class ProtocolTest(unittest.TestCase):
         (results/"confirmation.claim").unlink()
         shutil.rmtree(results/"confirmation-failed-1")
         shutil.rmtree(results/"confirmation-failed-2")
+        freeze.unlink()
+        cpu("freeze","--approved-amendment-sha256",sha(amendment),"--development-record",devrec)
+        self.assertEqual(json.loads(freeze.read_text())["record"]["confirmation_mode"],"staged")
         self.staged(root, exp, results, env, cpu, snapshots, single)
         shutil.rmtree(results/"confirmation")
         shutil.rmtree(results/"staged")
@@ -632,7 +662,40 @@ class ProtocolTest(unittest.TestCase):
 
     def staged(self, root, exp, results, env, cpu, snapshots, single):
         out = results/"confirmation"
-        cpu("stage","evaluate","d",error="open the campaign")
+        def sha(path):
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+        def log_entries():
+            return [json.loads(x) for x in (results/"staged/stages.log").read_text().splitlines()]
+        nothing = "0"*64
+        # Git evidence, committed in the fixture's private repository (codex review6 items 3-4).
+        git_env = dict(env, GIT_INDEX_FILE=str(root/"evidence.index"), GIT_AUTHOR_NAME="fixture",
+                       GIT_AUTHOR_EMAIL="fixture@invalid", GIT_COMMITTER_NAME="fixture", GIT_COMMITTER_EMAIL="fixture@invalid")
+        def g(*args, data=None):
+            return subprocess.run(["git",*args],cwd=root,env=git_env,input=data,capture_output=True,
+                                  check=True).stdout.decode().strip()
+        def commit(parent, files):
+            g("read-tree",parent)
+            for path,data in files.items():
+                blob = g("hash-object","-w","--stdin",data=data)
+                g("update-index","--add","--cacheinfo",f"100644,{blob},{path}")
+            return g("commit-tree",g("write-tree"),"-p",parent,"-m","fixture evidence")
+        # The freeze packet (EVID) and its review (REVIEW: only adds review.json, decision GO for this EVID).
+        frozen_file = results/"protocol-freeze.json"
+        envelope = json.loads(frozen_file.read_text())
+        EXEC = envelope["record"]["chains"]["cpu"]["revision"]
+        P = "research/evidence/cpu-freeze-T"
+        packet = {f"{P}/protocol-freeze.json": frozen_file.read_bytes(), f"{P}/execution-revision.txt": (EXEC+"\n").encode(),
+                  f"{P}/freeze-record.sha256": (envelope["sha256"]+"\n").encode(),
+                  f"{P}/protocol-freeze.json.sha256": f"{sha(frozen_file)}  protocol-freeze.json\n".encode()}
+        def review(evid, **change):
+            body = dict(evidence_commit=evid, execution_revision=EXEC, freeze_sha256=envelope["sha256"], decision="GO",
+                        reviewer="Codex", source=".state/codex/freeze-review.out", utc="2026-12-14T00:00:00Z")
+            return {f"{P}/review.json": json.dumps(dict(body,**change)).encode()}
+        EVID = commit(EXEC,packet)
+        REVIEW = commit(EVID,review(EVID))
+        cpu("stage","evaluate","d",error="needs --campaign-evidence")
+        cpu("stage","evaluate","d","--campaign-evidence","1"*40,error="open the campaign")
+        cpu("ready","d","--campaign-evidence","1"*40,error="open the campaign")
         table = results/"cpu/pilot-a-primary/precision.md"
         before = table.read_bytes()
         table.write_bytes(before+b"\n")
@@ -644,76 +707,234 @@ class ProtocolTest(unittest.TestCase):
         cpu("stage","fit","b",error="disk gate for b: no host limits file",    # fails closed
             ONE_REPORT_HOST_LIMITS=str(root/"missing.env"))
         self.assertFalse((results/"staged/stages.log").exists())
+        cpu("ready","b","--audit")
         cpu("stage","fit","b")
         cpu("stage","fit","b",error="FileExistsError")
+        cpu("ready","b",error="FileExistsError")
+        state = json.loads(cpu("verify-staged"))
+        self.assertEqual((set(state["parts"]),state["fit_sha256"],state["campaign_sha256"]),({"b"},None,None))
+        self.assertEqual(state["parts"]["b"],sha(results/"staged/b/part/complete.json"))
+        self.assertEqual(state["freeze_sha256"],json.loads((results/"protocol-freeze.json").read_text())["sha256"])
+        # A part is checked against the stage log: kind, freeze and attempt.
+        stage_log = results/"staged/stages.log"
+        logged = stage_log.read_bytes()
+        stage_log.write_text(json.dumps(dict(json.loads(logged), attempt=2))+"\n")
+        cpu("verify-staged",error="not its last logged attempt")
+        stage_log.write_text(json.dumps(dict(json.loads(logged), stage="evaluate-cell"))+"\n")
+        cpu("verify-staged",error="not its last logged attempt")
+        stage_log.write_bytes(logged)
+        cpu("stage","fit","c","--retry","nothing to repeat",error="needs an earlier attempt")
+        shutil.rmtree(results/"staged/c")
         cpu("stage","fit","c")
-        cpu("open-campaign",error="fit.json")
+        cpu("open-campaign","--evidence-commit",EVID,"--review-commit",REVIEW,error="fit.json")
         cpu("reduce-fit")
         fit = results/"staged/fit.json"
         before = fit.read_bytes()
         fit.write_bytes(json.dumps(dict(json.loads(before), spread=123.0)).encode())   # a stale or edited fit
-        cpu("open-campaign",error="not the reduction of the sealed b and c parts")
+        cpu("open-campaign","--evidence-commit",EVID,"--review-commit",REVIEW,error="not the reduction of the sealed b and c parts")
         index = json.loads(before)
         fit.write_bytes(json.dumps(dict(index, pooled=float(index["pooled"]))).encode())   # equal value, wrong type
-        cpu("open-campaign",error="not the reduction of the sealed b and c parts")
+        cpu("open-campaign","--evidence-commit",EVID,"--review-commit",REVIEW,error="not the reduction of the sealed b and c parts")
         fit.write_bytes(before)
+        # The campaign must carry the freeze's source identities: a different, still-valid d listing is refused.
+        listing = root/"data/google-clusterdata-2019/v3/processed/d/source-inventory.tsv"
+        full = listing.read_bytes()
+        listing.write_bytes(full+b"d\tinstance_usage\tinstance_usage-000000000998.parquet.gz\tAAAA\t1\n")
+        cpu("open-campaign","--evidence-commit",EVID,"--review-commit",REVIEW,error="source listing or input manifest of d differs from the freeze's")
+        listing.write_bytes(full)
+        cpu("open-campaign",error="required: --evidence-commit, --review-commit")
+        cpu("open-campaign","--evidence-commit","HEAD","--review-commit","HEAD",error="full lower-case commit id")
         listing = root/"data/google-clusterdata-2019/v3/processed/f/source-inventory.tsv"
         full = listing.read_bytes()
         listing.write_bytes(b"".join(line+b"\n" for line in full.splitlines() if b"\tinstance_usage\t" not in line))
-        cpu("open-campaign",error="source listing for f lacks instance_usage shards")
+        cpu("open-campaign","--evidence-commit",EVID,"--review-commit",REVIEW,error="source listing for f lacks instance_usage shards")
         listing.write_bytes(full)
         manifest = root/"data/google-clusterdata-2019/v3/manifest.tsv"
         rows = manifest.read_bytes()
         manifest.write_bytes(rows+b"a\tinstance_usage\tinstance_usage-000000000999.parquet.gz\tAAAA\t1\n")
-        cpu("open-campaign",error="downloader rows differ from its audited input manifest")
+        cpu("open-campaign","--evidence-commit",EVID,"--review-commit",REVIEW,error="downloader rows differ from its audited input manifest")
         manifest.write_bytes(rows)
-        cpu("open-campaign")
-        cpu("open-campaign",error="FileExistsError")
-        cpu("confirm",error="staged confirmation exists")
+        def refused_opening(evid, rev, error):
+            cpu("open-campaign","--evidence-commit",evid,"--review-commit",rev,error=error)
+            self.assertFalse((results/"staged/campaign.json").exists())
+        refused_opening(EXEC,REVIEW,"descendant of the execution revision")
+        refused_opening(EVID,EVID,"descendant of the evidence commit")
+        refused_opening(EVID,commit(EVID,review(EVID,decision="HOLD")),"does not approve")
+        refused_opening(EVID,commit(EVID,review(EXEC)),"does not approve")
+        refused_opening(EVID,commit(EVID,{**review(EVID),f"{P}/notes.txt":b"x"}),"must only add")
+        bad = commit(EXEC,{**packet,f"{P}/protocol-freeze.json":frozen_file.read_bytes()+b" "})
+        refused_opening(bad,commit(bad,review(bad)),"differs from the live freeze")
+        early = commit(EXEC,{**packet,**review(nothing)})          # review.json already in the packet: modified, not added
+        refused_opening(early,commit(early,review(early)),"must only add")
+        cpu("open-campaign","--evidence-commit",EVID,"--review-commit",REVIEW)
+        cpu("open-campaign","--evidence-commit",EVID,"--review-commit",REVIEW,error="FileExistsError")
+        campaign_file = results/"staged/campaign.json"
+        campaign = json.loads(campaign_file.read_text())
+        H = sha(campaign_file)
+        self.assertEqual(campaign["sources"],envelope["record"]["source_identity"])
+        self.assertEqual((campaign["evidence_commit"],campaign["review_commit"]),(EVID,REVIEW))
+        # The campaign evidence commit (CE) only adds campaign.json, its checksum and the digest summary.
+        summary = cpu("verify-staged").encode()
+        self.assertEqual(json.loads(summary)["verification"],"local")       # before CE exists: a local verification
+        added = {f"{P}/campaign.json": campaign_file.read_bytes(), f"{P}/campaign.json.sha256": f"{H}  campaign.json\n".encode(),
+                 f"{P}/staged-digests.json": summary}
+        CE = commit(REVIEW,added)
+        for other,error in ((REVIEW,"descendant of the review commit"),(commit(EVID,added),"descendant of the review commit"),
+                            (commit(REVIEW,{**added,f"{P}/notes.txt":b"x"}),"must only add"),
+                            (commit(REVIEW,{**added,**review(EVID,reviewer="someone else")}),"must only add"),
+                            (commit(REVIEW,{f"{P}/campaign.json":added[f"{P}/campaign.json"]}),"must only add"),
+                            (commit(REVIEW,{k:v for k,v in added.items() if not k.endswith("staged-digests.json")}),
+                             "must only add"),                               # the digest summary is required
+                            (commit(REVIEW,{**added,f"{P}/staged-digests.json":b"{"}),"unexpected layout"),
+                            (commit(REVIEW,{**added,f"{P}/staged-digests.json":json.dumps(
+                                {k:v for k,v in json.loads(summary).items() if k!="stage_log_sha256"}).encode()}),
+                             "unexpected layout"),
+                            *((commit(REVIEW,{**added,f"{P}/staged-digests.json":json.dumps(
+                                dict(json.loads(summary),**{key:value})).encode()}),
+                               f"differs from the opened campaign: {key}")
+                              for key,value in (("verification","committed"),("freeze_sha256",nothing),
+                                                ("campaign_sha256",nothing),("fit_sha256",nothing),
+                                                ("parts",dict(json.loads(summary)["parts"],b=nothing)),
+                                                ("receipts",dict(json.loads(summary)["receipts"],c=nothing)))),
+                            (commit(REVIEW,{**added,f"{P}/campaign.json.sha256":b"x  campaign.json\n"}),"checksum differs"),
+                            (commit(REVIEW,{**added,f"{P}/campaign.json":campaign_file.read_bytes()+b" "}),
+                             "live campaign.json differs from the committed campaign")):
+            cpu("ready","d","--campaign-evidence",other,error=error)
+        stale = commit(REVIEW,{**added,f"{P}/campaign.json":campaign_file.read_bytes()+b" ",
+                               f"{P}/campaign.json.sha256":f"{hashlib.sha256(campaign_file.read_bytes()+b' ').hexdigest()}  campaign.json\n".encode()})
+        self.assertEqual(json.loads(cpu("verify-staged","--campaign-evidence",CE))["campaign_sha256"],H)
+        cpu("verify-staged","--campaign-evidence",stale,error="live campaign.json differs from the committed campaign")
+        cpu("stage","fit","c",error="the fit is already reduced")
+        cpu("confirm",error="staged mode only")
         result = subprocess.run([sys.executable,"-B","run.py","--phase","confirm","--stage","evaluate-cell",
                                  "--fit",results/"staged/fit.json","--local-extraction",snapshots[2],
                                  "--out",root/"direct"],cwd=exp,env=dict(env,ONE_REPORT_RESOURCE="cpu"),
                                 capture_output=True,text=True)
         self.assertIn("only through cpu_protocol.py stage",result.stderr)
         self.assertFalse((root/"direct").exists())
-        cpu("finalize",error="complete.json")
+        cpu("finalize",error="required: --campaign-evidence")
+        cpu("finalize","--campaign-evidence",CE,error="complete.json")
+        # Refusals before any claim (codex freeze-runbook item 4): out of order, another committed campaign, a
+        # replaced fit or campaign. None writes the stage log.
+        cpu("stage","evaluate","e","--campaign-evidence",CE,error="evaluate d-h in order: d has no sealed part")
+        cpu("ready","e","--campaign-evidence",CE,error="evaluate d-h in order")
+        cpu("stage","evaluate","d","--campaign-evidence",stale,error="live campaign.json differs from the committed campaign")
+        logged = stage_log.read_bytes()
+        fit_bytes = fit.read_bytes()
+        fit.write_bytes(fit_bytes+b"\n")
+        cpu("stage","evaluate","d","--campaign-evidence",CE,error="campaign differs from the fit")
+        cpu("ready","d","--campaign-evidence",CE,error="campaign differs from the fit")
+        fit.write_bytes(fit_bytes)
+        campaign_bytes = campaign_file.read_bytes()
+        campaign_file.write_bytes(campaign_bytes+b" ")
+        cpu("stage","evaluate","d","--campaign-evidence",CE,error="live campaign.json differs from the committed campaign")
+        campaign_file.write_bytes(campaign_bytes)
+        self.assertEqual(stage_log.read_bytes(),logged)
+        self.assertFalse((results/"staged/d").exists())
+        cpu("ready","d","--campaign-evidence",CE,"--audit")
         # An evaluation interrupted after opening keeps its evidence; a retry needs a reason and the same receipt.
-        cpu("stage","evaluate","d",error="must be positive",ONE_REPORT_WORKERS="0")
+        cpu("stage","evaluate","d","--campaign-evidence",CE,error="must be positive",ONE_REPORT_WORKERS="0")
         failed = results/"staged/d/failed-1"
         self.assertTrue((failed/"opened").exists())
         self.assertEqual(oct(failed.stat().st_mode & 0o777),"0o700")
         self.assertIn("CalledProcessError",json.loads((failed/"attempt.json").read_text())["error"])
-        cpu("stage","evaluate","d",error="--retry needs a reason")
-        cpu("stage","evaluate","e","--retry","nothing to repeat",error="needs an earlier attempt")
+        cpu("stage","evaluate","d","--campaign-evidence",CE,error="--retry needs a reason")
+        cpu("stage","evaluate","e","--campaign-evidence",CE,"--retry","nothing to repeat",error="in order")
         receipt = results/"cpu/extraction-audit-d/passed.json"
         before = receipt.read_bytes()
         receipt.write_bytes(before+b" ")
-        cpu("stage","evaluate","d","--retry","corrected receipt",error="changed after its outcomes were opened")
+        cpu("stage","evaluate","d","--campaign-evidence",CE,"--retry","corrected receipt",
+            error="changed after its outcomes were opened")
         receipt.write_bytes(before)
-        cpu("stage","evaluate","d","--retry","fixture worker failure")
+        cpu("stage","evaluate","d","--campaign-evidence",CE,"--retry","fixture worker failure")
+        # A crash after the part was published but before the attempt's cleanup leaves attempt-2 behind: the part
+        # is complete, verify-staged accepts it, and the next cell goes on.
+        crashed = results/"staged/d/attempt-2"
+        crashed.mkdir(mode=0o700)
+        for marker in ("scorer","opened"):
+            (crashed/marker).write_text("1\n")
+        state = json.loads(cpu("verify-staged","--campaign-evidence",CE))
+        self.assertEqual(state["parts"]["d"],sha(results/"staged/d/part/complete.json"))
+        cpu("ready","d","--campaign-evidence",CE,error="FileExistsError")
+        # The child scorer repeats the launcher's admission against the campaign digest its claim recorded.
+        import fcntl
+        logged = stage_log.read_bytes()
+        entry = dict(utc="fixture", stage="evaluate-cell", cell="e", attempt=1, retry=None,
+                     freeze_sha256=campaign["freeze_sha256"], receipt=sha(results/"cpu/extraction-audit-e/passed.json"),
+                     fit_sha256=campaign["fit_sha256"], campaign_sha256=nothing, campaign_evidence=CE,
+                     token_sha256=hashlib.sha256(b"tok").hexdigest())
+        stage_log.write_bytes(logged+(json.dumps(entry)+"\n").encode())
+        (results/"staged/e/attempt-1").mkdir(parents=True,mode=0o700)
+        with (results/"confirmation.lock").open("a") as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX)
+            child = subprocess.run([sys.executable,"-B","run.py","--phase","confirm","--stage","evaluate-cell",
+                                    "--fit",results/"staged/fit.json","--local-extraction",snapshots[3],
+                                    "--out",root/"direct"],cwd=exp,pass_fds=(lock.fileno(),),
+                                   env=dict(env,ONE_REPORT_RESOURCE="cpu",ONE_REPORT_CONFIRM_TOKEN="tok",
+                                            ONE_REPORT_CONFIRM_LOCK_FD=str(lock.fileno())),capture_output=True,text=True)
+        self.assertIn("the committed campaign differs from the stage claim's",child.stderr)
+        self.assertFalse((results/"staged/e/attempt-1/scorer").exists())
+        self.assertFalse((root/"direct").exists())
+        stage_log.write_bytes(logged)
+        shutil.rmtree(results/"staged/e")
         # A different source listing for an unattempted cell, still consistent for its own audit, is refused.
         listing = root/"data/google-clusterdata-2019/v3/processed/e/source-inventory.tsv"
         before = listing.read_bytes()
         listing.write_bytes(before+b"x\tinstance_usage\tinstance_usage-000000000999.parquet.gz\tAAAA\t1\n")
-        cpu("stage","evaluate","e",error="differs from the campaign's")
+        cpu("stage","evaluate","e","--campaign-evidence",CE,error="differs from the campaign's")
         listing.write_bytes(before)
         log = [json.loads(x) for x in (results/"staged/stages.log").read_text().splitlines()]
         self.assertEqual([(e["cell"],e["attempt"]) for e in log if e["cell"]=="d"],[("d",1),("d",2)])
-        for cell in "efgh":
-            cpu("stage","evaluate",cell)
-        cpu("stage","evaluate","d",error="FileExistsError")
+        cpu("stage","evaluate","e","--campaign-evidence",CE)
+        # An evaluation part checked against its stage-log entry: the fit it was claimed with.
+        logged = stage_log.read_bytes()
+        stage_log.write_text("".join(json.dumps(dict(e, fit_sha256=nothing) if e["cell"]=="e" else e)+"\n"
+                                     for e in log_entries()))
+        cpu("verify-staged","--campaign-evidence",CE,error="the evaluation part for e used a different fit")
+        cpu("stage","evaluate","f","--campaign-evidence",CE,error="the evaluation part for e used a different fit")
+        stage_log.write_bytes(logged)
+        for cell in "fgh":
+            cpu("stage","evaluate",cell,"--campaign-evidence",CE)
+        cpu("stage","evaluate","d","--campaign-evidence",CE,error="FileExistsError")
+        state = json.loads(cpu("verify-staged","--campaign-evidence",CE))
+        self.assertEqual(state["verification"],"committed")
+        cpu("verify-staged",error="evaluation attempts exist: verify-staged needs --campaign-evidence")
+        self.assertEqual(sorted(state["parts"]),list("bcdefgh"))
+        self.assertEqual(state["stage_log_sha256"],sha(stage_log))
         sealed = results/"staged/b/part/complete.json"
         before = sealed.read_bytes()
         sealed.write_bytes(json.dumps(dict(json.loads(before), attempt=9)).encode())   # a part from another run
-        cpu("finalize",error="differ from those the campaign opened with")
+        cpu("finalize","--campaign-evidence",CE,error="differ from those the campaign opened with")
         sealed.write_bytes(before)
         part = results/"staged/e/part/ledger.ndjson"
         before = part.read_bytes()
         part.write_bytes(before+b"\n")
-        cpu("finalize",error="differs from its completion record")
+        cpu("finalize","--campaign-evidence",CE,error="differs from its completion record")
         part.write_bytes(before)
-        cpu("finalize")
-        cpu("finalize",error="FileExistsError")
+        cpu("finalize","--campaign-evidence",stale,error="live campaign.json differs from the committed campaign")
+        cpu("verify-final","--campaign-evidence",CE,error="holds no final seal")
+        cpu("finalize","--campaign-evidence",CE)
+        cpu("finalize","--campaign-evidence",CE,error="FileExistsError")
+        # One verifier for the just-finalized and any existing result (codex review7 item 1).
+        self.assertEqual(cpu("verify-final","--campaign-evidence",CE).strip(),sha(out/"confirmation.json"))
+        twin = commit(CE,{})                                   # same campaign files, another commit: not the sealed one
+        cpu("verify-final","--campaign-evidence",twin,error="the final seal differs from this campaign and its parts: campaign_evidence")
+        cpu("verify-final","--campaign-evidence",stale,error="live campaign.json differs from the committed campaign")
+        cpu("verify-final",error="required: --campaign-evidence")
+        out.rename(root/"sealed-confirmation")
+        out.mkdir()                                            # an empty output directory
+        cpu("verify-final","--campaign-evidence",CE,error="holds no final seal")
+        out.rmdir()
+        (root/"sealed-confirmation").rename(out)
+        report = out/"cpu/report.md"
+        before = report.read_bytes()
+        report.write_bytes(before+b"\n")
+        cpu("verify-final","--campaign-evidence",CE,error="differs from the file hashes in its final seal")
+        report.write_bytes(before)
+        (out/"extra.txt").write_text("x\n")
+        cpu("verify-final","--campaign-evidence",CE,error="differs from the file hashes in its final seal")
+        (out/"extra.txt").unlink()
+        cpu("verify-final","--campaign-evidence",CE)
         for name in ("decisions.json","cpu/ledger.ndjson","cpu/issues.ndjson","cpu/closes.ndjson",
                      "cpu/diagnostics.json","cpu/development.json","cpu/report.md"):
             self.assertEqual((out/name).read_bytes(),(single/name).read_bytes(),name)

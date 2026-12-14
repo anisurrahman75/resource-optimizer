@@ -166,21 +166,49 @@ export DUCKDB=$S/bin/duckdb ONE_REPORT_RESOURCE=cpu PYTHONDONTWRITEBYTECODE=1
 4. **Pilot and precision.** Run `python3 -B "$E/protocol.py" pilot a`, then
    `python3 -B "$E/cpu_protocol.py" precision`. The precision step writes the planning projection of the
    confirmatory contrast (`results/cpu/pilot-a-primary`).
-5. **Freeze.** Run
+5. **Freeze.** Before the execution commit, pin the operator tools from the runner worktree and commit the list
+   with it: `bash "$E/ops/cpu-confirm.sh" pin-tools`, then
+   `git add "$E/ops/cpu-confirm-tools.sha256"`. At that commit (`EXEC`), run
    `python3 -B "$E/cpu_protocol.py" freeze --approved-amendment-sha256 HEX --development-record PATH`, then
    `python3 -B "$E/cpu_protocol.py" verify`. The envelope `results/protocol-freeze.json` binds the amendment, the
-   locked E-class table, the amended evaluator, the development record, the precision projection and the live Git
-   revision. Commit it on a separate evidence branch, and run the remaining steps at the recorded execution
-   revision.
-6. **Fit.** Run `cpu_protocol.py stage fit b`, then `stage fit c`, then `reduce-fit`.
-7. **Campaign.** `cpu_protocol.py open-campaign` opens d–h once and pins each cell's source listing and input
-   manifest rows. Retrying a stage requires `--retry REASON`, and the reason is logged.
-8. **Held-out cells, one at a time.** For each cell from d to h, fetch and verify usage, run the full audit (as in
-   step 3), and then run `cpu_protocol.py stage evaluate CELL`. Each stage seals its part. Its snapshot may be
-   evicted only after the seal.
-9. **Finalize.** `cpu_protocol.py finalize` assembles the sealed parts and writes `results/confirmation/` with
-   `decisions.json`, `confirmation.json` and `cpu/{ledger,issues,closes}.ndjson`. It runs the amended evaluator
-   once.
+   locked E-class table, the amended evaluator, the development record, the precision projection, the five d–h
+   source identities and the live Git revision. It allows only staged confirmation. Commit the freeze packet
+   `research/evidence/cpu-freeze-ID/` on the branch `evidence/cpu-freeze-ID` as a descendant of `EXEC` (`EVID`).
+   The review is a later commit that only adds `review.json` to that packet (`REVIEW`). Run every remaining step
+   with `ops/cpu-confirm.sh` at `EXEC`. It refuses another `HEAD`, a changed tracked file or a changed operator
+   tool. A refusal exits 3 and is never retried automatically.
+6. **Fit.** Run `bash "$E/ops/cpu-confirm.sh" fit b` and `fit c`, in either order, then
+   `python3 -B "$E/cpu_protocol.py" reduce-fit`.
+7. **Campaign.** Run `bash "$E/ops/cpu-confirm.sh" open EVID REVIEW`. It calls
+   `cpu_protocol.py open-campaign --evidence-commit EVID --review-commit REVIEW`, which validates the packet and its
+   review, writes `results/staged/campaign.json` once and requires the live d–h source identities to equal the
+   frozen ones. Commit `campaign.json`, `campaign.json.sha256` and `staged-digests.json` (left in
+   `.state/cpu-confirm/campaign-packet/`) into the same packet, on top of `REVIEW` and changing nothing else. All
+   three files are required. `staged-digests.json` is the local `verify-staged` summary taken at opening. That
+   commit is `CAMPAIGN_EVID`. Every later step takes `CAMPAIGN_EVID` and passes it as `--campaign-evidence`.
+   `cpu_protocol.py` checks that the commit's `campaign.json` is the live one, and that file's SHA-256 is the
+   committed campaign digest bound by every stage. It also checks that the committed summary's freeze, campaign,
+   fit and b–c part digests are the campaign's. Once any evaluation attempt exists, `verify-staged` requires
+   `--campaign-evidence`.
+8. **Held-out cells, d to h in order, one at a time.**
+   - Run `bash "$E/ops/cpu-confirm.sh" prepare CELL CAMPAIGN_EVID`. Before anything else, it checks the committed
+     campaign, the cell's order and its source identity. This also holds when an audit is already published and
+     the audit launcher is only re-entered for repair. It then copies the frozen union candidates and the pinned inventory to a
+     private handoff. It runs `fetch_usage.sh` under admission and live stops, with a new raw log for each attempt,
+     then `verify_provenance`, then the audit. It checks the audit against the campaign.
+   - Then run `bash "$E/ops/cpu-confirm.sh" evaluate CELL CAMPAIGN_EVID`. That runs
+     `cpu_protocol.py stage evaluate CELL --campaign-evidence CAMPAIGN_EVID` under the watchdog. The launcher and
+     the scorer both validate the campaign, the fit and the earlier parts before any outcome is opened.
+   - Each stage seals its part, and the cell's snapshot may be evicted only after the seal. Retrying a claimed
+     stage requires `--retry "INCIDENT: cause"`, which is logged.
+9. **Finalize.** Run `bash "$E/ops/cpu-confirm.sh" finalize CAMPAIGN_EVID`, which runs
+   `cpu_protocol.py finalize --campaign-evidence CAMPAIGN_EVID` once. It assembles the sealed parts and writes
+   `results/confirmation/` with `decisions.json`, `confirmation.json` and `cpu/{ledger,issues,closes}.ndjson`. It
+   runs the amended evaluator once. The wrapper reports success only if
+   `cpu_protocol.py verify-final --campaign-evidence CAMPAIGN_EVID` passes. That check covers the committed campaign,
+   the freeze and campaign digests, all seven part digests and every file hash in `confirmation.json`. The same
+   check decides whether an existing `results/confirmation/` is complete. This covers a rerun and a crash after
+   publication.
 10. **Figures and paper.** Run `make -C paper sidecar`, then `make -C paper release`.
 
 Disk: in the staged layout each held-out snapshot is evicted after its part is sealed. Its measured peak is
