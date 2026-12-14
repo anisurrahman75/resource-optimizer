@@ -1,12 +1,14 @@
 \section{Method}\label{sec:method}
 \subsection{Weekly replay and scoring}
 Each method issues its request at a weekly cutoff using only measurements
-available by then, and the request is held for the next 168 hours. Time
-is measured in hours. For observed interval piece \(i\) of a job in the
-scored week, write \(u_i\) for the five-minute mean CPU, \(r_i\) for the
-issued per-instance request and \(\Delta_i\) for the observed duration.
-Reserved CPU-unit-hours and shortfall volume, both in normalized trace
-units, are
+available by then, and the request is held for the next 168 hours. The
+initial request must be known and common across running instances at
+the first issue; afterwards each method follows its own request path.
+Time is measured in hours. For observed interval piece \(i\) of a job in
+the scored week, write \(u_i\) for the five-minute mean CPU, \(r_i\) for
+the issued per-instance request and \(\Delta_i\) for the observed
+duration. Reserved CPU-unit-hours and shortfall volume, both in
+normalized trace units, are
 \[
  R=\sum_i r_i\Delta_i,\qquad V=\sum_i (u_i-r_i)_+\Delta_i ,
 \]
@@ -27,8 +29,8 @@ duration. Requests and every input to a decision stay as issued.
 
 \subsection{Comparators}
 \paragraph{Request.} The job's initial request, carried forward unchanged
-for the issued week. It is what a deployment gets without any weekly
-review. We use it as the descriptive baseline, not as a test.
+for the issued week. It is a counterfactual descriptive baseline, not a
+test.
 % source: research/design/amendment-autopilot-primary.md#comparators
 
 \paragraph{Autopilot-style.} We adapt the serving-job moving-window p95
@@ -46,15 +48,18 @@ system. Autopilot aggregates histograms of finer-grained samples, uses a
 mean for batch jobs and p90 or p95 for serving jobs, varies headroom with
 limit size, updates continuously and also runs an ML
 recommender~\cite{rzadca2020autopilot}. We apply one serving rule to the
-whole cohort, on five-minute trace means, at a weekly cadence.
+whole cohort, on five-minute trace means, at a weekly cadence, and call
+it weekly Autopilot-style adaptation throughout.
 
 \paragraph{Other references (descriptive).} A VPA-style target uses a
 24-hour half-life, a time-weighted 90th percentile and a 15\% margin,
 following revision \texttt{d0b0456} of the upstream
-recommender~\cite{kubernetes2026vpa}; it omits container floors expressed
-in physical cores. Static lookback p95 and p99 requests complete the
-external set. All references use the same history, cutoff, starting
-request and exposure, and issue one flat weekly level in trace units.
+recommender~\cite{kubernetes2026vpa}. It omits container floors expressed
+in physical cores and VPA's actuation, and it maps one recommendation to
+the shared per-instance request of a Borg job. Static lookback p95 and
+p99 requests complete the external set. All references use the same
+history, cutoff, starting request and exposure, and issue one flat weekly
+level in trace units.
 % source: experiments/one-report-google2019/policies.py (histogram_targets)
 
 \subsection{The locked rule, E-class}\label{sec:eclass}
@@ -66,54 +71,51 @@ half-life with margin 1.15.
 It assigns each job to a class from two features known at issue: the
 issued Autopilot-style level times the lookback's observed instance-hours
 (a size proxy), and the observed instance-hours divided by 168 (the mean
-number of observed instances). Class edges are 0.01, 0.1, 1, 10 and 100
-for size and 10, 100 and 1,000 for instances; 13 classes are populated.
+number of observed instances). Thirteen classes are populated; their
+edges are in the locked table in the artifact.
 % source: experiments/one-report-google2019/frozen/freezecand.json (size_edges, replica_edges, classes)
-Each class has a nominated variant and a prior for three per-hour
-differences against Autopilot-style: reserved CPU, shortfall hits, and
-volume above \(1.05\) times Autopilot-style's volume.
+Each class has a nominated variant and a prior made of three difference
+rates against Autopilot-style: reserved CPU per observed instance-hour of
+duration, shortfall hits per counted observed instance-hour, and volume
+above \(1.05\) times Autopilot-style's volume per observed instance-hour
+of duration.
+% source: .state/analysis/apfamily/freezecand.py (fit: prior = [delta/hours, sum(dh)/n, sum(vgap)/hours])
 
 At the first issue (\(k=0\)) E-class issues Autopilot-style. At \(k=1\)
 it reads the job's closed report, which scores the nominee and
 Autopilot-style on last week's usage, and shrinks each of the three
-differences toward the class prior,
+rates toward the class prior,
 \[
  \widehat{z}=\frac{n_0\,\bar z_{\rm class}+z_{\rm own}}{n_0+1},\qquad n_0=2,
 \]
-as in Shrunken-SAA~\cite{gupta2022pooling}. It issues the nominee only if
-the shrunken reservation difference is negative, the hit difference is at
-most 0.5 percentage points and the volume gap is at most zero. Otherwise,
-or when the class nominates Autopilot-style, a report is missing or a
-score is unusable, it issues Autopilot-style.
-% source: experiments/one-report-google2019/run.py (class_choice); experiments/one-report-google2019/frozen/freezecand.json (own, selected_caps [0.005, 1.05], own_report_n0 2)
-The library, classes, caps and prior strength were chosen on cell~a's
-week-2 reports by five-fold cross-validation grouped by job family, and
-locked before any outcome of cells b or c was read
-(Section~\ref{sec:development}).
+as in Shrunken-SAA~\cite{gupta2022pooling}. It issues the nominee only if,
+in this shrunken combination, the reservation rate is negative, the
+hit rate is at most 0.5 percentage points and the volume gap is at
+most zero. The decision uses only the combination: the prior and the
+job's own report need not each favour the nominee. Otherwise, or when the
+class nominates Autopilot-style, a report is missing or a score is
+unusable, it issues Autopilot-style.
+% source: experiments/one-report-google2019/run.py (class_choice: shrunken dr, dh, vgap tested together); experiments/one-report-google2019/frozen/freezecand.json (own, selected_caps [0.005, 1.05], own_report_n0 2)
+The library, the class edges and \(n_0=2\) were fixed in advance. On
+cell~a's week-2 reports, five-fold cross-validation grouped by job family
+selected the caps: the loosest pair whose held-out one-sided bounds stayed
+within a hit buffer of 0.8 points and a volume buffer of 1.08 times
+Autopilot-style's. In each class the nominee is the variant with the
+lowest total reservation that meets the selected caps on the class's
+pooled training reports, and its rates are the prior. The class table was
+then refit on all week-2 training data and locked before any outcome of
+cells b or c was read (Section~\ref{sec:development}).
+% source: .state/analysis/apfamily/freezecand.py (SIZE, REPLICAS, N0 and LIB fixed at line 24ff; freeze(): caps grid, family folds, last eligible caps, then fit(train, selected); fit(): lowest-reservation variant within caps)
 % source: research/design/development-record.md#cell-a-cpu-2026-12-05 (model selection for the locked rule)
-Because all five choices are close to Autopilot-style, even a perfect
-choice among them has a low ceiling (Section~\ref{sec:ceilings}).
 
-\subsection{Fixed pooled rule and freshness controls}
-The originally registered design compared a shrinkage selector with a
-fixed pooled rule P~\cite{gupta2022pooling}. P and two freshness controls
-stay in the protocol. All three choose among twelve schedules built from a
-calendar-weighted forecaster over the same seven-day lookback: four upper
-quantiles (0.80, 0.90, 0.95, 0.99) crossed with one, two or four equal
-daily blocks, each block set to the largest hourly forecast and rounded
-up to 0.0001 units.
-% source: research/design/paper-algorithm-plan.md#2-protocol-register and #4-fixed-resource-forecaster-and-request-schedule
-P applies the schedule whose mean development cost is lowest among those
-with mean shortfall frequency at most 5\%, where cost is reservation
-scaled by the job's lookback p95 plus 0.005 per change.
-% source: research/design/paper-algorithm-plan.md#2-protocol-register and #6-decision-rules-and-controls
-\emph{Pooled-refresh} replaces the job's own report with the equal-job
-mean report of the same cell and closed week, and \emph{matched-other}
-substitutes the report of one unrelated job matched on lookback p95 and
-observed instance-time, excluding the job's family. Both combine that
-report with the pooled prior at \(n_0=2\) and fall back to P when no
-schedule qualifies.
-% source: research/design/paper-algorithm-plan.md#6-decision-rules-and-controls
-They ask whether equally recent evidence from other jobs would do as well
-as the job's own report. Families group IDs within a cell that share a
-known user and logical job name or a documented parent link.
+\paragraph{Legacy grid controls.} The originally registered design
+compared a grid selector E with a fixed pooled rule
+P~\cite{gupta2022pooling}; both choose among twelve calendar-weighted
+schedules (four upper quantiles crossed with one, two or four daily
+blocks). \emph{Pooled-refresh} and \emph{matched-other} replace the job's
+own report with the cell's equal-job mean report or with one unrelated,
+matched job's report from the same closed week, excluding the job's
+family. Because they choose among twelve schedules while E-class chooses
+among five, they cannot isolate the value of the job's own report for
+E-class; they are descriptive, and their definitions are in the artifact.
+% source: research/design/paper-algorithm-plan.md#2-protocol-register, #4-fixed-resource-forecaster-and-request-schedule and #6-decision-rules-and-controls; research/design/amendment-autopilot-primary.md#pre-freeze-amendment-2026-12-13-sole-confirmatory-test

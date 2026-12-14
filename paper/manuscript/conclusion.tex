@@ -1,19 +1,26 @@
 \section{Conclusion}
-A weekly CPU review pays off mainly because it replaces requests that
-were never revisited. In development, weekly Autopilot-style updates
-reserved 25\% and 40\% less CPU than carrying the original request forward.
-% source: research/design/development-record.md#request-contrasts-for-the-locked-rule-2026-12-13 A weekly
-Autopilot-style recommender already captures nearly all of that: our
-locked learned rule's further saving was $-0.07\%$ and $0.40\%$ on the same cells.
-% source: research/design/development-record.md#cell-a-cpu-2026-12-05 and #cell-b-transfer-cpu-2026-12-12
-Hindsight shows 12--15\% more that a richer weekly choice could release,
-but we found no issue-time signal that predicts it.
-% source: research/design/development-record.md#final-cpu-tuning-round-on-cells-a-and-b-2026-12-12-to-2026-12-13
+We asked what a rule that also reads one closed job report gains over a
+weekly CPU rightsizing baseline in Borg. In development, weekly Autopilot-style adaptation
+reserved 25.3\% and 39.8\% less than carrying forward the initial
+request, with a cell-dependent shortfall trade-off: shortfall frequency
+fell by 16.3 points on cell~a and rose by 2.55 points on cell~b.
+% source: research/design/development-record.md#request-contrasts-for-the-locked-rule-2026-12-13 and #request-row-harms-2026-12-14
+The locked E-class rule saved $-0.073\%$ and $+0.396\%$ relative to
+weekly Autopilot-style, far below the 10\% target; we ran no
+equivalence test, and no ablation separates the report's own
+contribution.
+% source: research/design/development-record.md#pre-freeze-amendment-verification-2026-12-13
+Hindsight allocations in a wider menu save 12.33\% and 14.79\% under
+pooled point constraints, concentrated in daily profiles and a few large
+jobs, but the issue-time selector we tested did not clear its
+predeclared advancement rule.
+% source: .state/analysis/gapdecomp/ceiling/ceilings-wide.json and b/ceilings-wide.json ("S1xS2 wide +resize" saving); .state/analysis/gapdecomp/ceiling/e1-results.json
 The confirmatory test of a 10\% saving over Autopilot-style on five
-sealed cells is \pending{}; it is reported as frozen, whatever it shows.
+sealed cells will be run once after the freeze and reported whatever it
+shows: \pending{}.
 
 Two follow-ups stay outside this paper. Memory rightsizing is a
 separately registered study with its own harm bounds. Recovering the
-hindsight headroom needs information that predicts which jobs benefit
+hindsight opportunity needs information that predicts which jobs benefit
 from a daily profile or a lower margin, and a service replay to check
 that the released CPU does not cost latency.

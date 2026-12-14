@@ -1,0 +1,21 @@
+{
+  "cells": {
+    "a": {
+      "binding_sha256": "d82c3b4a5c122bb7e21e3b5a6bc78be1ec6e417ab4ee2452543c256112351bd4",
+      "funnel_sha256": "190e8864a231716ef2e96c1514ab2deecaa4b22e4271e6e70f409f9c295daabd",
+      "source": "checked in (research-dev, results/funnel-local/a)"
+    },
+    "b": {
+      "binding_sha256": "3605b5d5989f9c0b0f80b54db83d824ed334358c7372064db2e867b7796157d4",
+      "funnel_sha256": "d183cb1bda6bf9910c325e7dcf5b36e8393e5ed12034a23cbf5fe45bd85999ca",
+      "source": "checked in (research-dev, results/funnel-local/b)"
+    },
+    "c": {
+      "binding_sha256": "0bad5b5d4f02722c98ea6a47ed0668e9b9852037ea45f71ff0adb85e694e1520",
+      "funnel_sha256": "81882a125a757c91d5e090709375a82020a5517768536890410226cbcd2b49c6",
+      "source": "reacquired CPU funnel, main checkout results/funnel-local/c (untracked there, 2026-12-13)"
+    }
+  },
+  "generation": "cpu-planning-funnels-a-c-2026-12-14",
+  "note": "Pinned CPU planning-funnel generation for the manuscript table. Each cell's generation directory holds candidate-binding.json (whose outputs bind cpu/funnel.csv) and cpu/funnel.csv. figures/funnel.py refuses any other binding or funnel. TODO(d-h): add d-h after their funnels are regenerated."
+}

@@ -8,7 +8,11 @@ Detailed working notes, including every configuration tried, are in `.state/TODO
 
 ## What each cell has been used for
 
-| Cells | Use so far | Outcomes inspected |
+Historical snapshot as of 2026-12-05, kept unchanged. Later uses are in the dated sections below: cell b ran the
+locked E-class transfer check (2026-12-12) and then the final CPU tuning round (2026-12-12 to 2026-12-13); cell c's
+transfer check is pending; d–h stay sealed. (Note added 2026-12-14.)
+
+| Cells | Use as of 2026-12-05 | Outcomes inspected |
 |---|---|---|
 | a | Pilot, diagnosis, method development, model selection | Yes, repeatedly, including day 28 (t=3). Development data. |
 | b, c | Eligibility funnels (candidate counts) only | No policy outcomes. |
@@ -172,7 +176,7 @@ pre-declared bar (at least 2 points over E-class, positive saving vs Autopilot-s
 | Held out, vs Autopilot-style | Cell a | Cell b | Harm bounds |
 |---|---|---|---|
 | CV, flat | +0.06% | +2.17% | volume fails |
-| Forward, flat | +2.10% | +1.27% | frequency fails on a, volume on b |
+| Forward, flat | +2.10% | +1.27% | frequency fails on a; on b point harms pass but the gain over E-class is 0.87 pt, below the 2-pt bar (volume upper bound 1.19 reported, not gated) |
 | With profiles | about the same | about the same | fail, with more harm |
 
 Leakage tests passed. **Decision (pre-declared stopping rule, confirmed with Codex):** CPU tuning stops and the
@@ -189,6 +193,32 @@ study after the CPU freeze.
   - each cell's snapshot is rehashed right after it is scored, instead of all cells at once;
   - the d–h source identity is fixed by the freeze chain and bound when the campaign opens;
   - `summary.json`'s `input_sha256` is the SHA-256 of the ordered per-cell row digests.
+
+## Request-row harms (2026-12-14)
+
+The Request and VPA-style sections above give only the reservation reductions. These are the harm estimates of
+the same descriptive rows, read from the amended evaluator outputs of the pre-freeze amendment verification
+(`results/cpu/amend-sole-ab/amended-a.json`, sha256 21a05899c104df01…, and `amended-b.json`, sha256
+4fd23b9b02a4fd43…; `descriptive[]`, fields `point` and one-sided 95% `upper`; 10,000 draws, seed 20261124;
+inputs and code digests as in that section). No new computation was run. All rows are descriptive, with no test.
+Frequency is the difference in shortfall frequency in percentage points of observed instance-hours. Volume gap is
+W_X − 1.10 W_Y in CPU-unit-hours per observed instance-hour. Resizes is the difference in resize epochs per
+job-week. Upper bounds are in brackets. No row had undefined bootstrap draws.
+
+| Row, cell | Frequency (pt) | Volume gap | Resizes | Shortfall volume X / Y (unit-h) |
+|---|---|---|---|---|
+| Autopilot-style vs Request, a | −16.30 [−5.92] | −1.77e-4 [−8.27e-5] | +0.579 [0.595] | 66.10 / 1,156.47 |
+| Autopilot-style vs Request, b | +2.55 [3.52] | +8.84e-6 [+2.69e-5] | +0.772 [0.790] | 76.73 / 49.46 |
+| E-class vs Request, a | −16.26 [−5.89] | −1.78e-4 [−8.30e-5] | +0.580 [0.596] | 61.05 / 1,156.47 |
+| E-class vs Request, b | +2.65 [3.64] | +9.34e-6 [+2.76e-5] | +0.773 [0.791] | 77.99 / 49.46 |
+| E-class vs VPA-style, a | −12.30 [−8.74] | −4.48e-5 [−3.07e-5] | +0.093 [0.108] | 61.05 / 332.91 |
+| E-class vs VPA-style, b | −6.41 [−5.21] | −5.10e-5 [−3.74e-5] | +0.056 [0.071] | 77.99 / 187.96 |
+
+Reading: the saving of weekly Autopilot-style adaptation against the carried-forward request comes with different
+shortfall trade-offs in the two cells. On a it also lowered shortfall frequency and volume. On b it raised
+shortfall frequency by 2.55 points and the volume gap is positive, with both upper bounds above zero. On both cells
+it added about 0.6–0.8 resize epochs per job-week. VPA-style reserved less than E-class on both cells, with
+6–12 points more shortfall frequency and higher shortfall volume.
 
 ## To be appended before the freeze
 

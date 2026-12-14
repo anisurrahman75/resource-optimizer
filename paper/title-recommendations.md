@@ -1,14 +1,18 @@
 # Paper title
 
-**Chosen title (2026-12-13):** How Much CPU Can One Weekly Report Save? A Trace Replay of Rightsizing in Borg
+**Chosen title (2026-12-14):** Weekly CPU Rightsizing in Borg: Baseline Savings and the Value of One Closed Report
 
-It replaces "History-Aware CPU and Memory Cost Optimization for Cloud Workloads" (2026-11-30). The paper is now
-CPU-only, memory is a separately registered follow-up, and the story leads with the saving of a weekly update over
-the carried-forward request, then the gain over weekly Autopilot-style
-([publication roadmap](../research/design/publication-roadmap.md#decisions),
-[amendment](../research/design/amendment-autopilot-primary.md)). The question form fits any confirmatory outcome:
-the answer can be "a lot against Request, little against Autopilot-style". It was the working title recorded in the
-[cell-a reframe decision](../memory/decisions.md).
+Suggested in Codex's manuscript review (`.state/codex/ms-review.out`, item 2). It leads with the operator's
+decision: if a weekly baseline is already available, what does a rule that also reads one closed job report gain
+over it? It names the two results the paper reports: the baseline's saving against the carried-forward request, and
+the saving of the locked E-class rule relative to weekly Autopilot-style. That contrast also changes the class prior
+and the choice rule, so the paper attributes no separate effect to the report itself; that would need an ablation
+(`.state/codex/review-ms2.out`, item 1). The title fits a bounded negative, inconclusive or positive held-out result.
+
+**Previous title (2026-12-13 to 2026-12-14):** How Much CPU Can One Weekly Report Save? A Trace Replay of
+Rightsizing in Borg. It replaced "History-Aware CPU and Memory Cost Optimization for Cloud Workloads" (2026-11-30)
+when the paper became CPU-only. It was the working title recorded in the [cell-a reframe
+decision](../memory/decisions.md).
 
 Define reserved CPU-unit-hours once in the abstract. A billing claim would require a replay that converts
 reservations to billed node-hours and applies prices.
@@ -20,6 +24,7 @@ version posted online. Keep "Borg" (the trace) and add no system name to the tit
 
 | Alternative | Best fit |
 | --- | --- |
+| How Much CPU Can One Weekly Report Save? A Trace Replay of Rightsizing in Borg | Previous title (2026-12-13) |
 | Weekly Updates Save the CPU, Learning Adds Little: A Frozen Test Against Autopilot-Style Rightsizing on Borg | If the primary 10% test fails, as development predicts |
 | What Is a Weekly CPU Review Worth? Request, Autopilot-Style and a Learned Rule on the Borg Trace | Any outcome; names all three comparators |
 | How Much CPU Can One Weekly Report Save? Hindsight Headroom and Issue-Time Reality in Borg | If the hindsight ceilings become the main discussion |

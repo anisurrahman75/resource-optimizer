@@ -1,19 +1,66 @@
 \section{Artifact and Reproduction}
-The offline fixture exercises trace reconstruction, scoring and report
-generation. With Python 3.9 or later and an IANA timezone database, run
-these commands from the artifact root:
-\begin{verbatim}
-make test-one-report
-make one-report-synthetic
-\end{verbatim}
-To build the manuscript and its eligibility table, run \texttt{make} in
-the paper directory.
+The anonymous artifact supports three uses: exercising the code offline,
+rendering the paper's figures and tables from released aggregates, and
+rebuilding the study from the public trace. The artifact appendix lists each
+command with its expected output and checksums. The code needs only the
+Python standard library and the DuckDB command-line tool. We tested it on
+Linux x86-64 with Python~3.12.3 and DuckDB~1.2.2. Python~3.10 or later is
+required because the code uses slotted dataclasses; Python~3.9 fails.
 
-The evidence package will join each result to its extraction queries,
-schema snapshot, input hashes, environment versions, source revision,
-cell assignment, seed, the locked E-class table with its SHA-256 digest,
-the dated development record and the freeze record. Ledgers record, for
-every job-week, the cutoff, starting request, issued request, E-class's
-class, nominee and accept-or-veto reason, matured and close-time scores,
-and excluded duration, so a reader can recompute every table from the
-paired ledgers. The audited d--h ledgers are \pending{}.
+\paragraph{Offline smoke test.}
+The artifact ships the frozen Python, SQL and shell code with a small
+synthetic fixture. From the artifact root, \texttt{make test-one-report} runs
+the test suite. \texttt{make one-report-synthetic} replays the fixture and
+writes an illustrative ledger, journals and report, which are not evidence.
+\texttt{make -C paper test} checks the figure generators and the release
+gate. The archive size, run time and peak memory of this path are
+\todo{measure on a clean checkout}.
+
+\paragraph{Rendering from released aggregates.}
+The figures and tables are rendered from released aggregates, never from raw
+data. The inputs are:
+\begin{itemize}
+\item the held-out decision record, sealed by the confirmation record and
+  freeze digest that it must match;
+\item the descriptive per-cell interval file computed from the same ledger;
+\item the development summaries for cells a and b, with the source digest of
+  every copied value, including the hindsight-ceiling solves;
+\item the pinned planning-funnel generation for cells a, b and c.
+\end{itemize}
+A release build fails if any input is missing, comes from another cohort or
+does not match the sealed record. It also fails if any result placeholder
+remains. This path does not recompute intervals; that needs the full replay.
+A compact paired-vector export, which would let readers recompute the
+estimates, intervals and harm bounds without the replay, is
+\todo{not yet built}. Raw and projected trace shards, snapshots, raw ledgers,
+journals and job identifiers are not shipped.
+
+\paragraph{Full public-source replay.}
+The artifact ships the extraction, audit and replay code, the downloader, the
+locked E-class table, the dated development record and the staged CPU
+runbook, which runs sequentially:
+\begin{enumerate}
+\item For each cell, build the event funnel, fetch and verify candidate
+  usage, and run the full extraction audit.
+\item On cell~a, run the pilot and the precision projection.
+\item Freeze the configuration.
+\item Produce the sealed fit parts from cells b and c, and reduce the fit.
+\item Open one campaign that binds the five held-out source inventories.
+\item Fetch, audit and score cells d through h one at a time, then write the
+  decision record.
+\end{enumerate}
+The public trace is fetched into a separate data directory. Budget for a
+multi-terabyte transfer and several days of compute. The measured wall time,
+transferred bytes, peak memory and peak disk for each phase are
+\todo{measure}. The source inventories and each cell's event-recovery recipe
+are \todo{to be added}.
+
+\paragraph{Double-blind release.}
+For review, an allowlist of the repository is exported to a fresh anonymous
+read-only mirror with a stable archive checksum. The export is checked while
+logged out for identifying names, paths, remotes, history, comments, logs and
+document metadata. The export has a new revision, so the freeze record's live
+revision check cannot pass on it. Reviewers instead check the export against a
+file-content manifest of the frozen execution inputs. Any envelope regenerated
+from the export counts as an independent reproduction. After review, we will
+publish the original execution and evidence revisions with the archive.

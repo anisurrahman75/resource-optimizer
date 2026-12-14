@@ -9,10 +9,10 @@ venue's own page on 2026-12-13.
 
 | Question | Decision | Reason |
 | --- | --- | --- |
-| Another tuning round before the freeze (selective profiles, a regularised E2) | No | E1 failed its fixed bar in every cell and stage ([E1 design](../../.state/analysis/gapdecomp/ceiling/E1-DESIGN.md), stopping rule). The 12–15% ceilings show what perfect hindsight could reach. Nothing yet shows that this is predictable. |
+| Another tuning round before the freeze (selective profiles, a regularised E2) | No | No E1 variant cleared the predeclared advancement rule in any stage ([E1 design](../../.state/analysis/gapdecomp/ceiling/E1-DESIGN.md), stopping rule). The 12–15% ceilings show what perfect hindsight could reach. Nothing yet shows that this is predictable. |
 | Memory as a confirmatory primary | No: a separately registered follow-up study | It would add at least 1–2 weeks of development, audits and a storage rehearsal, plus a second confirmation commitment. d–h memory outcomes stay sealed until that study freezes. |
 | Paper scope | CPU only | Matches the [CPU scope amendment](amendment-autopilot-primary.md). Title, abstract and scope change to match. |
-| Framing | Lead with the saving of a weekly update over carrying the initial request forward, then the gain over weekly Autopilot-style | Cells a and b support the descriptive saving against Request (about 22% and 39.6%). The gain over Autopilot-style is small: +0.40% in b. It is reported at that scale. The 10% test against Autopilot-style stays primary. |
+| Framing | Lead with the saving of weekly Autopilot-style adaptation over carrying the initial request forward (a counterfactual baseline), paired with its harms, then the gain over weekly Autopilot-style | On the paired a/b exposures, weekly Autopilot-style reserved 25.3% and 39.8% less than carrying forward the initial request (descriptive), with shortfall frequency −16.30 pt on a and +2.55 pt on b ([development record](development-record.md#request-contrasts-for-the-locked-rule-2026-12-13), [harms](development-record.md#request-row-harms-2026-12-14)). The earlier "about 22% and 39.6%" were grid E rows, not the locked rule. The gain over Autopilot-style is small: +0.40% in b. It is reported at that scale. The 10% test against Autopilot-style stays primary. |
 | The freeze | Run by the agent, after Codex's freeze review | Delegated by the maintainer on 2026-12-13 (see AGENTS.md). |
 
 ## Venues (checked 2026-12-13)

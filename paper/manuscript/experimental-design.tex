@@ -1,10 +1,18 @@
 \section{Experimental Design}\label{sec:design}
 \subsection{Data and cohort}
 We use a local Parquet copy of Google ClusterData2019 v3, released under
-CC-BY 4.0 and accessed on 26--27 November 2026. It covers eight Borg cells,
-a--h, in May 2019~\cite{tirmazi2020borg,wilkes2020trace}. The downloader
+CC-BY 4.0. It covers eight Borg cells, a--h, in May
+2019~\cite{tirmazi2020borg,wilkes2020trace}. We first accessed it on
+26--27 November 2026. The shards actually scored were acquired again
+later: usage shards were fetched again, with CPU and memory columns,
+from 30 November 2026 onward (cell~a on 30 November--1 December), and
+the instance events of cells b and c
+were rebuilt with a staged downloader adopted on 7 December 2026. Each
+cell's acquisition record gives the dates and digests. The downloader
 checked every shard against its published MD5 and recorded its size,
-digest and row count. Cell~a is the pilot cell, b and c are development
+digest and row count.
+% source: data/google-clusterdata-2019/v3/README.md (usage shards carry CPU and memory columns, pre-freeze change 2026-11-30; earlier CPU-only shards are fetched fresh); .state/rotated/a-usage-kept.tar.zst (member mtimes of cell a's usage sidecars: 2026-11-30 and 2026-12-01)
+% source: memory/decisions.md#event-re-acquisition-with-the-staged-downloader-2026-12-07 Cell~a is the pilot cell, b and c are development
 cells, and d--h are the confirmatory cells.
 % source: experiments/one-report-google2019/protocol.py (ASSIGNMENT); research/design/paper-algorithm-plan.md#2-protocol-register
 
@@ -22,32 +30,40 @@ eligible with at least 90\% observed CPU duration over reconstructed
 running time in both lookback and outcome, a positive usage scale and an
 observation on every historical day. Methods are paired on the same
 surviving exposure. The vertical-scaling mode known at issue is kept for
-stratification.
+stratification. Per-cell eligibility funnels are in the artifact.
 % source: research/design/paper-algorithm-plan.md#2-protocol-register and #3-google-extraction-and-audit-gate
-Table~\ref{tab:funnel} gives event-only eligibility counts per cell.
 
 \subsection{Clock, development and freeze}
 Day zero begins at 600{,}000{,}000\,\(\mu\)s, 00:00 PDT on Wednesday 1 May
 2019~\cite{wilkes2020trace}. Issues share common instants across cells.
 In the confirmatory cells every method issues at day~14 (\(k=0\)) and at
-day~21 (\(k=1\)); the primary outcome is days 21--28. P and the freshness
-controls take their pooled prior from b--c reports issued on day~7 and
-closed on day~14. E-class's class table is fixed from cell~a.
+day~21 (\(k=1\)); the primary outcome is days 21--28. E-class's class
+table is fixed from cell~a.
 % source: research/design/paper-algorithm-plan.md#7-splits-clocks-and-collection; research/design/amendment-autopilot-primary.md#testing-sequence-replaces-8-items-12-and-the-earlier-cpu-and-memory-sequence (days 21-28); experiments/one-report-google2019/amended_eval.py (ISSUE_WEEK)
 
 Cells a--c are development data. Cell~a was inspected repeatedly,
 including its last week. E-class was locked on cell~a before any policy
 outcome of cells b or c was read. It was then run once, unchanged, on
-cell~b as a transfer check; the same check on cell~c is \pending{}. A dated, append-only development record lists every configuration
-tried, including failures. Before d--h outcomes are opened, the final
-method, comparator settings, test order, evaluator and development record
-are committed and hashed in a dated freeze record. Cells d--h are then
+cell~b as a transfer check; the same check on cell~c is \pending{}. A
+dated, append-only development record lists every configuration tried,
+including failures. Before any d--h outcome is opened, the final method,
+comparator settings, test, evaluator and development record will be
+committed and hashed in a dated freeze record. Cells d--h will then be
 opened once, in a single campaign, and scored one cell at a time.
 % source: research/design/amendment-autopilot-primary.md#development-discipline; research/design/publication-roadmap.md#freeze-checklist-from-codexs-review
-The decision rule is therefore frozen in advance for d--h, but not for
+The decision rule is therefore fixed in advance for d--h, but not for
 cells a--c.
 
-\subsection{Estimand and confirmatory decisions}
+\paragraph{Use of AI tools in the research.} AI tools took part in the
+conduct of the study, not only in writing. Claude (Anthropic) implemented
+the extraction, audit, replay and analysis software and executed the
+runs; Codex (OpenAI) contributed to the experimental design and reviewed
+the protocol, code, analyses and interpretation. Every reported number
+is traced to a dated evidence record with its inputs, checksums and code
+revision (see Generative AI Usage).
+% source: .state/codex/artifact-figs.out (item 3); AGENTS.md (Working with Codex)
+
+\subsection{Estimand and confirmatory decision}
 For method \(X\) and comparator \(Y\), let \(R_{X,g}\) be the total
 reserved CPU-unit-hours of \(X\) over paired eligible jobs in cell \(g\).
 The reduction is
@@ -65,14 +81,14 @@ Intervals come from 10{,}000 paired percentile bootstrap draws with seed
 vectors.
 % source: research/design/paper-algorithm-plan.md#2-protocol-register; experiments/one-report-google2019/cpu_protocol.py (DRAWS)
 
-E-class \emph{passes} against a comparator \(Y\) only if
+E-class versus Autopilot-style is the sole confirmatory test. E-class
+\emph{passes} only if
 (i) the reduction in reservation has a positive lower end of its
-two-sided 95\% interval; and the one-sided 95\% upper bounds satisfy
+two-sided 95\% interval; the one-sided 95\% upper bounds satisfy
 (ii) \(F_E-F_Y\le 0.01\), (iii) \(W_E-1.10\,W_Y\le 0\) and
-(iv) \(M_E-M_Y\le 1\).
-Against Autopilot-style it must in addition reach
-(v) a point reduction \(D(E,\text{Autopilot-style})\ge 10\%\).
-% source: research/design/amendment-autopilot-primary.md#success-criteria-replace-2-success-e-versus-p-for-the-primary-test
+(iv) \(M_E-M_Y\le 1\); and
+(v) the point reduction \(D(E,\text{Autopilot-style})\) is at least 10\%.
+% source: research/design/amendment-autopilot-primary.md#success-criteria-replace-2-success-e-versus-p-for-the-primary-test and #pre-freeze-amendment-2026-12-13-sole-confirmatory-test
 Ten percent is an author-chosen target: 100 reserved unit-hours per 1,000
 at the equal-cell reference scale. A pass supports a positive saving with
 an estimate of at least 10\%; it does not show that the true saving
@@ -81,45 +97,44 @@ this rule under the study's conditional inference. An interval too wide
 to decide any criterion makes the result inconclusive, which counts as
 not passed.
 % source: research/design/amendment-autopilot-primary.md#success-criteria-replace-2-success-e-versus-p-for-the-primary-test
+Requiring every criterion is an intersection--union test, so no split of
+\(\alpha\) is needed. This assumes valid component bounds; the paired
+percentile bootstrap gives approximate coverage conditional on the five
+cells and the week, and it is weaker with dominant jobs and related
+families.
+% source: research/design/amendment-autopilot-primary.md#testing-sequence-replaces-8-items-12-and-the-earlier-cpu-and-memory-sequence and #pre-freeze-amendment-2026-12-13-sole-confirmatory-test (within-contrast argument unchanged)
 
-E-class versus Autopilot-style (criteria i--v) is the sole confirmatory
-test. A dated pre-freeze amendment made pooled-refresh and matched-other
-descriptive: they choose among the twelve grid schedules while E-class
-chooses among five, so they cannot isolate the value of the job's own
-report for E-class, and we make no confirmatory personalization claim.
-They are reported with E-class versus Request, Autopilot-style versus
-Request and E-class versus VPA-style as descriptive rows on the same
-cohort, with intervals and harm bounds but no test.
-% source: research/design/amendment-autopilot-primary.md#pre-freeze-amendment-2026-12-13-sole-confirmatory-test
-A per-instance Autopilot-style contrast and memory are recorded as
+A dated pre-freeze amendment fixed five descriptive rows on the same
+cohort, with intervals and harm bounds but no test: E-class versus
+Request, Autopilot-style versus Request, E-class versus VPA-style,
+E-class versus pooled-refresh and E-class versus matched-other. Grid E
+versus P, from the legacy replay report, is a separate legacy
+descriptive result, reported in the artifact. We make no confirmatory personalization claim. A
+per-instance Autopilot-style contrast and memory are recorded as
 \texttt{not\_applicable}: E-class issues one shared level per job, and
 memory is deferred to a separately registered study.
-% source: research/design/amendment-autopilot-primary.md#testing-sequence-replaces-8-items-12-and-the-earlier-cpu-and-memory-sequence; experiments/one-report-google2019/amended_eval.py (SEQUENCE)
-Within a contrast, requiring every criterion is an intersection--union
-test, so no split of \(\alpha\) is needed; across contrasts the fixed
-order controls the family-wise error rate. Both arguments assume valid
-component bounds. The paired percentile bootstrap gives approximate
-coverage conditional on the five cells and the week, and it is weaker
-with dominant jobs, related families and reused donors.
-% source: research/design/amendment-autopilot-primary.md#testing-sequence-replaces-8-items-12-and-the-earlier-cpu-and-memory-sequence
+% source: research/design/amendment-autopilot-primary.md#pre-freeze-amendment-2026-12-13-sole-confirmatory-test; experiments/one-report-google2019/amended_eval.py (SEQUENCE, DESCRIPTIVE)
 
-\subsection{Reported regardless of outcome}
-We report the disposition of the 10\% target (passed, failed or
-inconclusive) with its estimate and interval; each cell's reduction, harm
-estimates, bounds and exposure; the leave-one-cell-out range; and any
-cell whose estimated harm exceeds a margin. Descriptively, we report
-E-class and Autopilot-style against Request, so readers see what either
-weekly update buys; E-class against P and the other references; a
+\paragraph{Reported regardless of outcome.} The disposition of the 10\%
+target (passed, failed or inconclusive) with its estimate and interval;
+each cell's reduction, harm estimates, bounds and exposure; the
+leave-one-cell-out range; the five descriptive rows; a
 reservation--shortfall frontier over operating points fixed before the
-freeze, with an Autopilot-style margin sweep as reference; the
-contributions of the 20 largest jobs to saving and to shortfall volume;
-a family-cluster bootstrap; and a leave-largest-job sensitivity.
-% source: research/design/amendment-autopilot-primary.md#reported-regardless-of-the-outcome and #comparators
-No test is run against Request.
+freeze; the contributions of the 20 largest jobs to saving and to
+shortfall volume; a family-cluster bootstrap; and a leave-largest-job
+sensitivity. No test is run against Request. An Autopilot-style margin
+sweep, as a descriptive reference for the frontier, is a
+post-confirmation analysis whose margin grid, scoring mode and output
+schema are not yet specified. \todo{freeze margin grid/scoring/schema
+before d--h opens or drop}
+% source: research/design/amendment-autopilot-primary.md#reported-regardless-of-the-outcome and #pre-freeze-amendment-2026-12-13-sole-confirmatory-test; paper/artifact-appendix.md (Frontier row: margin list TODO); .state/codex/review-ms2.out (item 4.1)
 
 \paragraph{Power.} With a five-point standard error, a true 10\% saving
 would pass the two capacity criteria about half the time, and a true
 14.2\% saving about 80\% of the time.
 % source: research/design/amendment-autopilot-primary.md#success-criteria-replace-2-success-e-versus-p-for-the-primary-test
-The joint pass probability estimated from paired development data is
-\pending{} (formal cell-a pilot and precision report).
+The planning projection of the joint pass probability will come from a
+separate E-class versus Autopilot-style precision report on the formal
+cell-a pilot: \pending{}. The pilot's own precision report, for grid E
+versus P, is labelled legacy and is not used for planning.
+% source: experiments/one-report-google2019/precision.py (module docstring: projection LEGACY, primary_projection); experiments/one-report-google2019/cpu_protocol.py (precision writes results/cpu/pilot-a-primary)

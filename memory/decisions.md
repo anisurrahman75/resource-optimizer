@@ -39,7 +39,7 @@ The maintainer adopted the reviewed staged downloader `data/google-clusterdata-2
 The maintainer asked for every legitimate effort to beat the rival recommenders before the freeze. Agreed with Codex:
 measure hindsight ceilings first, then try one bounded issue-time predictor chosen on cells a and b, locked before
 cell c. The wider menu with selective daily profiles reaches 12.33% (a) and 14.79% (b) in hindsight, but the E1
-predictor failed the harm bounds in every cell and stage. The pre-declared stopping rule keeps the locked E-class rule;
+predictor did not clear the predeclared advancement rule in any stage (corrected 2026-12-14: on b's forward check it missed the 2-point bar, not a harm bound). The pre-declared stopping rule keeps the locked E-class rule;
 cell c stays its transfer check; the 10% confirmatory target is unchanged. The paper reports the saving against the
 original requests, the near-zero difference from Autopilot-style, and the hindsight ceilings as opportunities. Memory
 tuning is deferred to a separate study after the CPU freeze. Evidence: [development record](../research/design/development-record.md#final-cpu-tuning-round-on-cells-a-and-b-2026-12-12-to-2026-12-13).

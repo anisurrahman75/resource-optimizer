@@ -1,105 +1,67 @@
 \section{Confirmatory Results}\label{sec:results}
-All confirmatory outcomes on cells d--h are \pending{}; they will be
+All confirmatory outcomes on cells d--h are \pending{}. They will be
 opened once, after the dated freeze, and reported as observed.
-Table~\ref{tab:funnel} describes the population before any policy is
-scored. Table~\ref{tab:primary} gives the ordered decisions,
-Table~\ref{tab:descriptive} the descriptive comparisons led by Request,
-and Table~\ref{tab:cells} the per-cell denominators.
+Table~\ref{tab:primary} will give the confirmatory decision with its
+harms and the five descriptive rows fixed by the pre-freeze amendment;
+Figure~\ref{fig:cells} will show the per-cell reductions. Grid E versus
+P, a separate legacy descriptive result from the replay report, is in
+the artifact.
 Disposition of the 10\% target: \pending{}.
+% source: research/design/amendment-autopilot-primary.md#pre-freeze-amendment-2026-12-13-sole-confirmatory-test
 
 \begin{table*}[t]
-\caption{Event-only CPU eligibility diagnostics by cell. The day-7 issue
-is a separate lookback; the day-14 issue, day-21 close and day-28 survival
-form the sequential funnel. Running intervals give upper bounds until
-measured usage is joined and the 90\% coverage rule applied. Scaling mode
-and priority each partition the day-21 reports; the scaling-change row
-overlaps the mode counts. The d--h funnels are being regenerated
-(events only): \todo{refresh table after regeneration}.}\label{tab:funnel}
-\centering\footnotesize
-\input{.build/funnel.tex}
-\end{table*}
-
-\begin{table*}[t]
-\caption{Ordered confirmatory decisions for E-class at \(k=1\), days
-21--28, cells d--h. Reduction is the equal-cell percent reduction in
-reserved CPU-unit-hours with a two-sided 95\% interval. Each harm entry
-gives the estimate and the one-sided upper 95\% bound: frequency in
-percentage points (limit 1), volume as \(W_E-1.10W_Y\) in CPU-unit-hours
-per observed instance-hour (limit 0), and resize epochs per job-week
-(limit 1). The Autopilot-style row also requires a point reduction of at
-least 10\%. Rows other than the primary are descriptive, with no test.}\label{tab:primary}
-% source: research/design/amendment-autopilot-primary.md#success-criteria-replace-2-success-e-versus-p-for-the-primary-test and #testing-sequence-replaces-8-items-12-and-the-earlier-cpu-and-memory-sequence
+\caption{Confirmatory decision and descriptive comparisons at \(k=1\),
+days 21--28, cells d--h, on the same paired cohort. Reduction is the
+equal-cell percent reduction in reserved CPU-unit-hours of the first
+method, with a two-sided 95\% interval. Each harm entry gives the
+estimate and the one-sided upper 95\% bound: frequency in percentage
+points (limit 1), volume as \(W_X-1.10W_Y\) in CPU-unit-hours per
+observed instance-hour (limit 0), and resize epochs per job-week (limit
+1). Only the primary row has a decision; it also requires a point
+reduction of at least 10\%. Descriptive rows carry no test.
+Request carries the initial request forward and is a counterfactual
+baseline.}\label{tab:primary}
+% source: research/design/amendment-autopilot-primary.md#success-criteria-replace-2-success-e-versus-p-for-the-primary-test and #pre-freeze-amendment-2026-12-13-sole-confirmatory-test; experiments/one-report-google2019/amended_eval.py (SEQUENCE, DESCRIPTIVE)
 \centering\small
 \begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}cccccc@{}}\toprule
-E-class versus & Reduction [CI] & $100(F_E-F_Y)$ & $W_E-1.10W_Y$ & $M_E-M_Y$ & Undefined draws & Decision \\ \midrule
-Autopilot-style (primary, $\geq$10\%) & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Pooled-refresh (descriptive) & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & --- \\
-Matched-other (descriptive) & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & --- \\
-Per-instance Autopilot-style & \multicolumn{6}{c}{\texttt{not\_applicable} (E-class issues one shared level)} \\
-Memory & \multicolumn{6}{c}{\texttt{not\_applicable} (deferred to a separate study)} \\
+Comparison & Reduction [CI] & $100(F_X-F_Y)$ & $W_X-1.10W_Y$ & $M_X-M_Y$ & Undefined draws & Decision \\ \midrule
+\multicolumn{7}{@{}l}{\emph{Primary (sole confirmatory test)}} \\
+E-class vs.\ Autopilot-style ($\geq$10\%) & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\ \midrule
+\multicolumn{7}{@{}l}{\emph{Descriptive (no test)}} \\
+E-class vs.\ Request & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & --- \\
+Autopilot-style vs.\ Request & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & --- \\
+E-class vs.\ VPA-style & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & --- \\
+E-class vs.\ pooled-refresh & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & --- \\
+E-class vs.\ matched-other & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & --- \\
 \bottomrule\end{tabular*}
 \end{table*}
 
-\begin{table*}[t]
-\caption{Descriptive comparisons on the same paired exposure, cells
-d--h, days 21--28. Request carries the original request forward and is a
-baseline, not a test. Library rows are E-class's four fixed variants,
-shown as frontier points. Harm columns are differences from the row's
-comparator.}\label{tab:descriptive}
-\centering\small
-\begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}ccccc@{}}\toprule
-Method vs.\ comparator & Reduction [CI] & Frequency (pt) & Volume & Changes & Achieved frequency \\ \midrule
-E-class vs.\ Request & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Autopilot-style vs.\ Request & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-E-class vs.\ P & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-E-class vs.\ VPA-style & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-E-class vs.\ static p95 / p99 & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Library variants vs.\ Autopilot-style & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-\bottomrule\end{tabular*}
-\end{table*}
-
-\begin{table*}[t]
-\caption{Paired denominators and totals by confirmatory cell. Reserved
-CPU-unit-hours and shortfall volume list E-class, Autopilot-style and
-Request in that order.}\label{tab:cells}
-\centering\small
-\begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}cccccc@{}}\toprule
-Cell & Jobs & Observed hours & Exposure share & Reserved (unit-h) & Shortfall (unit-h) & Reduction vs.\ Autopilot-style \\ \midrule
-d & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-e & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-f & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-g & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-h & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} & \pending{} \\
-Leave-one-cell-out range & \multicolumn{6}{c}{\pending{}} \\
-\bottomrule\end{tabular*}
-\end{table*}
+The per-instance Autopilot-style contrast and memory are recorded as
+\texttt{not\_applicable} (Section~\ref{sec:design}).
 
 \begin{figure}[t]
 \centering\small
+\IfFileExists{.build/cells.tex}{\input{.build/cells.tex}}{%
 \fbox{\parbox{.9\linewidth}{\centering Reduction of E-class against
 Autopilot-style per cell and equal-cell, with reference lines at 0 and
-10\%: \pending{}.}}
-% The figure script figures/cells.py still plots E versus P with a 5% line.
-\todo{update figures/cells.py to E-class versus Autopilot-style and the 10\% line, then restore \texttt{\textbackslash input\{.build/cells.tex\}}.}
+10\%: \pending{}.}}}
+% Generated by paper/figures/cells.py (owned by the figure build).
 \caption{Reduction in reserved CPU-unit-hours, E-class against
 Autopilot-style, by confirmatory cell and pooled with equal cell
-weights.}\label{fig:cells}
+weights, with reference lines at 0\% and at the 10\% point criterion.
+Per-cell intervals are descriptive; the decision uses the pooled
+estimate, its interval and the harm bounds in
+Table~\ref{tab:primary}.}\label{fig:cells}
 \Description{Per-cell and pooled reductions against Autopilot-style, pending confirmation.}
 \end{figure}
 
-\begin{figure}[t]
-\centering\small
-\fbox{\parbox{.9\linewidth}{\centering Reservation--shortfall frontier
-for operating points fixed before the freeze, with an Autopilot-style
-margin sweep as reference: \pending{}.}}
-\caption{Reserved CPU-unit-hours against shortfall frequency and volume,
-cells d--h. Descriptive.}\label{fig:frontier}
-\Description{Frontier of reservation versus shortfall, pending confirmation.}
-\end{figure}
-
-\paragraph{Concentration and sensitivity.} The 20 largest jobs'
-contributions to saving and to shortfall volume, the family-cluster
-bootstrap and the leave-largest-job result: \pending{}. Close-time-only
-scores with excluded duration, fully observed hours, the vertical-scaling
-strata (including unknown) and alloc members as a separate stratum:
-\pending{}.
+\paragraph{Sensitivity and supporting tables.} The detailed eligibility
+funnel, raw per-cell totals and exposure shares, the legacy grid
+controls, the full reservation--shortfall frontier and the sensitivity
+tables are in the artifact. In the paper we will summarize the
+leave-one-cell-out range, the 20 largest jobs' contributions to saving
+and to shortfall volume, the family-cluster bootstrap, the
+leave-largest-job result, close-time-only scores with excluded
+duration, fully observed hours, the vertical-scaling strata (including
+unknown) and alloc members as a separate stratum: \pending{}.
+% source: research/design/amendment-autopilot-primary.md#reported-regardless-of-the-outcome; .state/codex/ms-review.out (item 3: move these tables to the artifact)

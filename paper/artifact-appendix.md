@@ -1,222 +1,223 @@
-# Artifact evaluation appendix — weekly CPU request replay
+# Artifact appendix: weekly CPU request replay
 
-**Evaluation status.** The event funnels and synthetic replay are available for inspection. The fixture exercises the pipeline locally. Reproduction of the empirical claims requires a passed full-cell audit, a dated pilot freeze, an observed confirmation release and separate service measurements. The current manuscript contains pending entries. These are evaluation instructions, not a claim of awarded badges or reproduced outcomes.
+**Status (2026-12-14).** The offline fixture, the development evidence for cells a and b, and the figure
+generators can be checked now. The held-out confirmation on cells d–h has not been run: the protocol is not frozen
+and no d–h outcome exists. Every d–h display renders as a marked placeholder in the draft build and fails the release
+build. The compact paired-vector exporter (path 2) and the claim manifest are not built yet. These are evaluation
+instructions. They do not claim awarded badges or reproduced outcomes. Items marked **TODO-measure** have not been
+measured. Do not quote sizes or times for them until a clean-checkout rehearsal has measured them.
 
-## Available — materials and resource budget
+The artifact offers three paths. Each has its own commands and expected outputs.
 
-Use the research project directory containing `AGENTS.md` as the working directory. Archive the repository revision and any local source changes with the evaluation. The protocol register and cohort definition live in [the algorithm plan](../research/design/paper-algorithm-plan.md). The [experiment](../experiments/one-report-google2019/README.md) contains the SQL, Python replay, tests and results. Google distributes the May 2019 trace under CC BY 4.0 in eight public buckets. Preserve the dataset attribution and release reference in the [data README](../data/google-clusterdata-2019/v3/README.md). Large projected shards, spill files and replay snapshots live on local storage.
+| Path | What it shows | Budget |
+|---|---|---|
+| 1. Offline smoke test | The code runs: from the extraction recipe through scoring to rendered TeX, on a synthetic fixture | Target under 50 MB compressed, 5 min and 2 GiB RAM, after dependencies. **TODO-measure** |
+| 2. Rendering from released aggregates | The figures and tables, rendered from the sealed decision record, the per-cell interval sidecar, the development summaries and the pinned funnel generation. Recomputing estimates from compact paired vectors is planned, not built | **TODO-measure** |
+| 3. Full public-source replay | The whole study, rebuilt from the public 2019 Borg trace with the staged CPU runbook | Multi-terabyte transfer and several days. Wall time, bytes, peak RAM and peak disk per phase: **TODO-measure** |
 
-Use Linux x86-64, Bash, GNU coreutils/findutils, util-linux flock, curl, OpenSSL, Git, Make, Python 3.12 with SQLite and IANA timezone data, and the DuckDB 1.2.2 CLI with Parquet, JSON and timezone support available locally. The paper build needs acmart, its fonts, BibTeX and pdflatex or latexmk. The documented synthetic benchmark host used an AMD Ryzen 5 5500U. DuckDB uses six threads and a 12 GB limit for funnel and extraction. Allow additional memory for the OS, replay and the largest collection-week. Record the actual CPU, RAM, free disk and tool versions on the evaluating machine.
+## Tested environment
 
-| Step | Time evidence and space to reserve |
-|---|---|
-| Fixture and synthetic replay | Current test suite and small fixture wall times TODO. Historical 2,048-collection synthetic benchmark took 17.85 s before review fixes. This measures a different workload from full-cell replay. |
-| Inventory, event download, droplist, legacy recovery | Wall times TODO for each. The data README estimates 165 GB of event source across cells. Allow concurrent raw shards, projected events and, for legacy recovery, a second event projection. |
-| Event funnel | Per-cell time and peak spill TODO. Process cells sequentially. Keep event projections, partition scratch and all eight candidate sets. |
-| Usage download and receipt verification | Per-cell times TODO for the current CPU-and-memory projection. The historical cell-a usage log spans 00:19:37 to 13:01:27 between first and last shard messages. It measures an earlier projection. Each cell transfers about 340–446 GB before filtering. The historical projected-size estimate of 28% predates the expanded schema. |
-| Extraction and full audit | Per-cell times and peak disk TODO. Budget for retained usage, population files, event and usage partitions, DuckDB spill, SQLite reconciliation and the permanent snapshot together. |
-| Pilot, precision, freeze | Measured time for each TODO. Keep the audit snapshot, replay spool space, ledger and both journals. Freeze rereads and hashes evidence. |
-| Confirmation and sensitivity runs | Measured time for each TODO. All seven audited snapshots must coexist with indexed input and outputs. Reserve separate destinations for variants. |
-| Tables, figures and PDF | Measured rendering and manual transcription times TODO. Keep the summary, generated TeX, PDF and compilation log together. |
-| Physical replay | At 15 wall seconds per trace hour, one trial schedules 42 minutes of load. Four repeats of six trials schedule 16 h 48 min, plus readiness, drains and setup. Measured elapsed time and log volume TODO. |
+| Component | Tested version | Note |
+|---|---|---|
+| OS | Linux x86-64 | Bash, GNU coreutils and findutils, util-linux `flock`, curl, OpenSSL, zstd, Git, Make |
+| Python | 3.12.3 | Standard library only (with `sqlite3` and `zoneinfo`) plus IANA timezone data. **3.10 or later is required**: `run.py` uses `@dataclass(slots=True)`, which Python 3.9 rejects. Only 3.12.3 has been tested. |
+| DuckDB CLI | v1.2.2 (7c039464e4) | With Parquet, JSON and timezone support. The funnel and extraction use six threads and a 12 GB memory limit. |
+| LaTeX | not tested | Needs acmart, its fonts, BibTeX, and pdflatex or latexmk. The development host has no LaTeX. There, `figures/check_tex.py` checks the generated TeX statically: balanced groups, matched environments, picture commands with drawable slopes and in-bounds coordinates, and tabular column counts. |
 
-Measure peak scratch usage and free space during the first full cell before sizing the rest. The quoted source sizes are transfer volumes. Use `/usr/bin/time -v` around individual stages to record elapsed time and peak RSS.
+Pin the Python version and the DuckDB binary digest in the release's `SHA256SUMS`. Record the evaluating machine's
+CPU, RAM, free disk and tool versions with the results.
 
-## Functional — offline entry points
+```bash
+python3 --version; "$DUCKDB" --version; lscpu; free -h; df -h .
+```
 
-Run the shell blocks in one Bash session from the project root of a **separate evaluator copy**. The full rebuild below assumes empty processed data, fresh audit and replay destinations, and a manifest containing only its header. Keep any distributed manifest and outputs as comparison evidence outside those destinations. For a resumed dataset, retain its matching manifest, processed shards and receipts together.
+## Path 1: offline smoke test
+
+From the artifact root:
+
+```bash
+make test-one-report                          # experiment unit tests (synthetic fixtures only)
+make one-report-synthetic                     # synthetic replay -> experiments/one-report-google2019/results/synthetic/
+python3 -B experiments/one-report-google2019/test_fetch_next.py -v   # downloader fault injection on a private file:// listing
+make -C paper test                            # figure generators and the TeX checker
+make -C paper figures-dev check-tex           # development figures for cells a and b, statically checked
+cd experiments/one-report-google2019 && python3 -B -m unittest -v analysis/test_analysis.py
+```
+
+Expected: all tests pass. The synthetic replay writes an illustrative ledger, issue and close journals,
+diagnostics, report and summary. All of them are labelled `SYNTHETIC — not evidence`. `figures-dev` writes
+`paper/manuscript/.build/cells.tex` and `ladder.tex`, and the checker prints `ok` for each.
+
+TODO: add one end-to-end fixture check from extraction to the rendered table. It should include expected candidate
+counts, audit totals, policy scores and one bad-checksum case that must fail. Also add a dependency lock.
+
+## Path 2: rendering from released aggregates
+
+This path renders; it does not recompute. Until the vector exporter below exists, recomputing intervals needs the
+full replay (path 3).
+
+**Planned extension: compact paired vectors (not built).** The release will hold compact, de-identified paired score vectors for cells a, b and
+d–h. Each row holds:
+
+- the cell;
+- a stable within-cell job key, which is not the trace's job identifier;
+- the exposure;
+- each method's score components: reservation, shortfall hits and count, shortfall volume, observed time and
+  changes.
+
+A consistent family key is kept only for the family-bootstrap sensitivity. The release also holds the hindsight
+ceiling summaries, the exporters, and an analysis entry point. The entry point reproduces the estimates, draws, harm
+bounds, tables and figure inputs from those vectors, with the expected outputs and their checksums. The vectors are
+derived result data. Release only the fields the paper needs, after checking that their release complies with the
+trace's terms. **TODO**: build the exporter and the entry point, and check the terms.
+
+**What ships now.** The figures and the funnel table render from the decision record, the per-cell interval sidecar
+and small tracked data files:
+
+```bash
+make -C paper figures                                  # draft: placeholders for missing d–h inputs
+make -C paper RELEASE=1 funnel figures                 # release mode: a missing, unsealed or mismatched input fails
+make -C paper check-release                            # fails on \pending, \todo, unmet .build guards, draft/dev figures
+make -C paper release                                  # both of the above, then the PDF
+make -C paper figures DECISIONS=/path/decisions.json SIDECAR=/path/cell-intervals.json
+make -C paper sidecar     # per-cell intervals -> results/confirmation-figures/cell-intervals.json (outside the sealed dir)
+```
+
+`cells.py` reads `contrasts[]` where `contrast == "cpu/E-class-Autopilot-style"`. It uses `per_cell[cell][0]` for
+the five cell points and `point[0]` with `reduction_interval` for the equal-cell row. It takes each cell's interval
+from the sidecar written by `experiments/one-report-google2019/analysis/cell_intervals.py`. The sidecar applies
+`stats.compare`, unchanged, to one cell at a time, with the evaluator's draws and seed. Its intervals are
+descriptive and not adjusted for multiplicity. The sidecar refuses to write (exit 3) unless its per-cell points
+equal the decision record's and the record names the same ledger digest. The figure refuses a cohort other than
+d–h. In a release build it also requires the sealed confirmation beside the decision record: `confirmation.json`
+(written by `cpu_protocol.py confirm` or `finalize`) must list `decisions.json` and `cpu/ledger.ndjson` with their
+current digests, the same primary status and test sequence, and the freeze digest of `results/protocol-freeze.json`.
+A sealed primary without estimates (for example `unevaluable`) renders as an explicit status display. `ladder.py` reads `paper/figures/data/dev-ladder.json`. `make -C paper dev-data` regenerates that file, and
+`dev-cells.json`, from the development outputs, after checking that the ceiling solves cover the evaluator's cohort and that each
+rung is the exact `MENU +resize` solve (no fallback to an unbudgeted solve). Both files record their source digests.
+
+`funnel.py` reads one pinned evidence generation, `paper/figures/data/funnel-generation.json`
+(`cpu-planning-funnels-a-c-2026-12-14`). It pins, per cell, the SHA-256 of the generation's `candidate-binding.json`
+and of its `cpu/funnel.csv`, and takes each cell's generation directory explicitly (`FUNNEL_DIR_a`, `_b`, `_c` in
+the Makefile). Cell c is the reacquired CPU funnel (2026-12-13). There is no fallback to the old flat layout.
+
+**Development cells a and b.** Reproduce the two published development generations separately. Do not reproduce
+them from the formal pilot, which is a different output. Rebuild each from the execution revision and acquisition
+recipe recorded in the [development record](../research/design/development-record.md). Then apply the common
+amended evaluator:
+
+```bash
+cd experiments/one-report-google2019
+ONE_REPORT_WORKERS=4 python3 -B amended_eval.py --cpu LEDGER --cells a --draws 10000 --out amended-a.json
+ONE_REPORT_WORKERS=4 python3 -B analysis/cell_intervals.py --cpu LEDGER --cells a \
+    --decisions amended-a.json --out cell-intervals-a.json
+```
+
+| Cell | Replay | Ledger SHA-256 | Jobs | E-class vs Autopilot-style, 95% interval |
+|---|---|---|---|---|
+| a | `dev-eclass-a3` | `805a9ef6e38628b76f78283f2e0a2103569139a3dd84571e6b418fa66ce2c5f0` | 2,402 | −0.073% [−1.275, +0.875] |
+| b | `dev-transfer-b` | `bbcd77f6356d6f863ea9399dbafaa29db0c9ba4981376a24ecf6749034cc64bf` | 1,515 | +0.396% [+0.189, +0.691] |
+
+Both use 10,000 draws and seed 20261124. The sidecar reproduced these values exactly from the saved ledgers, in
+45 s (a) and 27 s (b) with four workers. Check the regenerated cohorts, paired totals, intervals and decisions
+against the dated record.
+
+## Path 3: full public-source replay (staged CPU runbook)
+
+The release ships:
+
+- source inventories with bucket, object, size and MD5;
+- the expected manifest and cohort digests;
+- the downloader and its recovery recipes;
+- the audit checks;
+- the locked E-class table (`frozen/freezecand.json`, digest pinned in `run.py`);
+- the dated development record;
+- the freeze and campaign evidence;
+- `SHA256SUMS`, tool versions and environment settings.
+
+Fetch the public trace into a separate data directory. Run the steps below in order, from the project root, in one
+Bash session.
 
 ```bash
 set -euo pipefail
-ROOT=$PWD
-D=$ROOT/data/google-clusterdata-2019/v3
-E=$ROOT/experiments/one-report-google2019
-R=$E/results
-S=$ROOT/.state
+ROOT=$PWD D=$ROOT/data/google-clusterdata-2019/v3 E=$ROOT/experiments/one-report-google2019 S=$ROOT/.state
 export DUCKDB=$S/bin/duckdb ONE_REPORT_RESOURCE=cpu PYTHONDONTWRITEBYTECODE=1
-test -x "$DUCKDB"
-git rev-parse HEAD
-git status --short
-"$DUCKDB" --version
-python3 --version
-lscpu
-free -h
-df -h "$ROOT"
-python3 -B "$E/test_fetch_next.py" -v
-make test-one-report
-make one-report-synthetic
 ```
 
-The downloader fixture creates a private temporary listing and Parquet shard and restricts curl to file URLs. Check that the tests actually run and pass. Rename, manifest-write and raw-cleanup faults must yield a failing process, suppress the final completion line and allow a successful retry with one manifest row. The synthetic replay writes an illustrative ledger, issue and close journals, diagnostics, report and summary in `results/synthetic/`.
+1. **Inventory and events.** For each cell a–h, list the public buckets independently of the downloader. List
+   `collection_events`, `instance_events` and `instance_usage` objects with their MD5 and size, and compare the
+   listing with the shipped inventory. Then run
+   `"$D/fetch.sh.next" collection_events CELLS 4`, `"$D/droplist.sh" CELLS` and
+   `"$D/fetch.sh.next" instance_events CELLS 4`.
+   **Event recovery:** a cell whose events were first projected with the legacy v1 droplist also needs
+   `RECOVER=1 "$D/fetch.sh.next" instance_events CELL 4`, with a log that ends in `recover exit=0`. The funnel
+   reconciles original and recovered shard names, MD5s, sizes and row counts. **TODO**: list each cell's recipe
+   explicitly (clean v2 or legacy with recovery), so that the evaluator can tell an expected historical encoding
+   from a provenance failure.
+2. **Funnels.** `python3 -B "$E/sql/duckdb/run.py" a b c d e f g h` writes each cell's
+   `results/funnel-local/CELL/{candidates.parquet,candidate-binding.json}` and the per-resource
+   `CELL/cpu/{funnel.csv,candidates.parquet,candidate-exposure.csv,provenance.txt}`. Run it sequentially. The d–h
+   funnels are event-only planning inputs, and their outcomes stay sealed.
+3. **Usage and audit for cells a, b and c.** Run
+   `"$D/fetch_usage.sh" CELL CANDIDATES INVENTORY`, then `"$D/verify_provenance" CELL CANDIDATES INVENTORY`,
+   then `python3 -B "$E/protocol.py" full-audit CELL --completion-log LOG`. The audit receipt names the permanent
+   snapshot. Follow the [first-cell checks](../experiments/one-report-google2019/first-cell-checklist.md). A
+   completion log line alone cannot pass the audit.
+4. **Pilot and precision.** Run `python3 -B "$E/protocol.py" pilot a`, then
+   `python3 -B "$E/cpu_protocol.py" precision`. The precision step writes the planning projection of the
+   confirmatory contrast (`results/cpu/pilot-a-primary`).
+5. **Freeze.** Run
+   `python3 -B "$E/cpu_protocol.py" freeze --approved-amendment-sha256 HEX --development-record PATH`, then
+   `python3 -B "$E/cpu_protocol.py" verify`. The envelope `results/protocol-freeze.json` binds the amendment, the
+   locked E-class table, the amended evaluator, the development record, the precision projection and the live Git
+   revision. Commit it on a separate evidence branch, and run the remaining steps at the recorded execution
+   revision.
+6. **Fit.** Run `cpu_protocol.py stage fit b`, then `stage fit c`, then `reduce-fit`.
+7. **Campaign.** `cpu_protocol.py open-campaign` opens d–h once and pins each cell's source listing and input
+   manifest rows. Retrying a stage requires `--retry REASON`, and the reason is logged.
+8. **Held-out cells, one at a time.** For each cell from d to h, fetch and verify usage, run the full audit (as in
+   step 3), and then run `cpu_protocol.py stage evaluate CELL`. Each stage seals its part. Its snapshot may be
+   evicted only after the seal.
+9. **Finalize.** `cpu_protocol.py finalize` assembles the sealed parts and writes `results/confirmation/` with
+   `decisions.json`, `confirmation.json` and `cpu/{ledger,issues,closes}.ndjson`. It runs the amended evaluator
+   once.
+10. **Figures and paper.** Run `make -C paper sidecar`, then `make -C paper release`.
 
-## Reproduced — ordered procedure for an independent evaluation
+Disk: in the staged layout each held-out snapshot is evicted after its part is sealed. Its measured peak is
+**TODO-measure**. A simpler single-volume recipe will be documented once it has been tested.
 
-**Seal.** Cell a is the isolated pilot (even IDs for fitting, odd IDs for evaluation). Cells b and c supply development fits in confirmation. Cells d through h supply the fixed held-out comparisons. Their event counts, candidate IDs and input audits may be prepared before freeze. Their policy choices, scores, contrasts, intervals and gate decisions stay sealed. Stop after the pilot for a scope decision if precision or the first-cell checks are inadequate. Only an authorized post-freeze evaluation enters the confirmation and service steps below.
+## Double-blind release
 
-### 1. Acquire and identify the input
+- Export an allowlist of files into a fresh repository. Publish it through a neutral, read-only anonymous mirror
+  that needs no login, with a stable archive checksum.
+- Inspect the export while logged out for names, paths, remotes, Git history, comments, logs, PDF metadata and
+  linked pages.
+- Keep the original freeze intact in private. The export has a different `HEAD`, so the envelope's live revision
+  check (`cpu_protocol.py verify`) cannot pass on it. Verify the export against a file-content manifest of the
+  frozen execution inputs instead. Label any envelope regenerated from the export as an independent reproduction.
+- After review, publish the original execution and evidence revisions alongside the archive.
 
-For a fresh public-source reproduction, the following inventory command requires public object-list access. It enumerates every page independently of the downloader, writes one headerless TSV per cell, and preserves the source MD5 in base64. For offline evaluation, supply those same eight inventory files and an archived, matching processed dataset and proceed to verification. A TSV derived from the local manifest cannot serve as the independent inventory.
+## Not in the review archive
 
-```bash
-mkdir -p "$S/inventory"
-python3 - "$S/inventory" <<'PY'
-import csv, json, sys
-from pathlib import Path
-from urllib.parse import urlencode
-from urllib.request import urlopen
+The archive leaves out:
 
-for cell in "abcdefgh":
-    rows = []
-    for table in ("collection_events", "instance_events", "instance_usage"):
-        params = {"prefix": table + "-", "fields": "nextPageToken,items(name,md5Hash,size)"}
-        while True:
-            url = f"https://storage.googleapis.com/storage/v1/b/clusterdata_2019_{cell}/o?"
-            with urlopen(url + urlencode(params)) as response:
-                page = json.load(response)
-            rows.extend((cell, table, x["name"], x["md5Hash"], x["size"])
-                        for x in page["items"] if x["name"].endswith(".parquet.gz"))
-            if "nextPageToken" not in page:
-                break
-            params["pageToken"] = page["nextPageToken"]
-    with (Path(sys.argv[1]) / f"{cell}.tsv").open("x", newline="") as out:
-        csv.writer(out, delimiter="\t", lineterminator="\n").writerows(sorted(rows))
-PY
-cells='a b c d e f g h'
-sha256sum "$D/fetch.sh.next" > "$S/event-downloader.sha256"
-"$D/fetch.sh.next" collection_events "$cells" 4
-"$D/droplist.sh" "$cells"
-"$D/fetch.sh.next" instance_events "$cells" 4
-```
+- raw and projected trace shards;
+- snapshots;
+- DuckDB reader databases;
+- raw ledgers and journals;
+- trace job identifiers.
 
-Each worker checks the downloaded shard against the listing MD5, writes a zstd Parquet projection under `processed/CELL/TABLE/` and appends its source identity, byte size and retained row count to `manifest.tsv`. The v2 droplist writes `short_collections.parquet` and its version per cell. Machine tables are optional for this replay. Preserve the separate downloader digest with the reproduction since the existing automation binds the filename `fetch.sh` in its preprocessing records.
+The ceiling figure's optimizer outputs and the audit table's audit evidence ship as summaries with digests.
 
-For **legacy v1 event projections only**, first finish the original base inventory. Run the v2 droplist for the affected cells; it preserves v1 and computes the collection IDs to recover. For example, with only cell a affected, the recovery sequence is:
+## Manuscript displays
 
-```bash
-legacy='a'
-"$D/droplist.sh" "$legacy"
-RECOVER=1 "$D/fetch.sh.next" instance_events "$legacy" 4 | tee -a "$S/gcd2019-recover.log"
-echo 'recover exit=0' >> "$S/gcd2019-recover.log"
-```
-
-Set `legacy` to all affected cells before this block. With pipefail the marker is reached only on success. The funnel requires a successful final recovery marker and reconciles original and recovered shard names, MD5s, sizes and Parquet row counts. Clean v2 runs use the base event projections directly.
-
-### 2. Build the funnel, project candidate usage and audit the pilot
-
-```bash
-python3 -B "$E/sql/duckdb/run.py" a b c d e f g h
-usage_and_audit() {
-    local c=$1
-    local ids="$R/funnel-local/$c/candidates.parquet" inv="$S/inventory/$c.tsv"
-    "$D/fetch_usage.sh" "$c" "$ids" "$inv" | tee -a "$S/gcd2019-usage.log" || return 1
-    "$D/verify_provenance" "$c" "$ids" "$inv" || return 1
-    python3 -B "$E/protocol.py" full-audit "$c" --completion-log "$S/gcd2019-usage.log"
-}
-usage_and_audit a
-```
-
-Per cell, `results/funnel-local/CELL/` receives `funnel.csv` (event-based eligibility upper bounds), `candidates.parquet`, `candidate-exposure.csv`, `candidate-binding.json` and `provenance.txt`. The binding hashes candidate IDs, exposure, event projections, event manifest rows, filters and generating source. Regenerate these before fetching usage on a clean run. The usage fetch streams every source shard, checks its size and MD5, retains candidate rows with CPU and memory columns, writes raw population totals in `usage_population/`, and saves the source inventory. Use fresh usage destinations for legacy CPU-only inputs. Verification recomputes SHA-256 for candidates, scripts, inventory and both Parquet outputs against the per-shard JSON receipts and checks the complete shard sets.
-
-`full-audit` includes extraction. It partitions by instance, reconstructs event state, joins usage to running episodes and machines, and splits intervals at request and day boundaries. Its permanent `.state/` snapshot name is recorded in `results/extraction-audit-CELL/passed.json`. The snapshot contains collection metadata, instance transitions, replay usage, weighted pieces and `snapshot.json`. Audit evidence includes `usage-shards.csv`, `counts.csv`, `days.csv`, `integrals.csv`, `population.csv`, `usage-population.csv` and `input-manifest.tsv`. Check duration conservation, instance-day coverage, `proxy-check.csv` for zero weekly differences and `matured-check.csv` for agreement of reader duration and CPU integrals by instance-week. Follow the [migration and first-cell checks](../experiments/one-report-google2019/first-cell-checklist.md). A completion log line alone cannot pass the audit.
-
-For an optional partial input rehearsal, after some pilot usage shards are present, use the following fresh destinations. This produces a diagnostic snapshot and reader smoke output. The full-audit command above is the publication path for scoring.
-
-```bash
-python3 -B "$E/sql/duckdb/extract.py" a --out "$S/preview-a" --audit "$S/preview-a-audit"
-python3 -B "$E/run.py" --local-extraction "$S/preview-a" --input-smoke \
-    --smoke-collection 104019651467 --out "$S/preview-a-smoke"
-```
-
-### 3. Pilot, freeze and verify
-
-```bash
-python3 -B "$E/protocol.py" pilot a
-python3 -B "$E/protocol.py" precision
-```
-
-Inspect `results/pilot-a/` for the issue and close journals, ledger, diagnostics, development fit, summary, report, dispersion, precision projection and `pilot-input.json`. The precision command prints the projection again. Review the decision against the registered gates before proceeding.
-
-```bash
-sha256sum -c "$S/event-downloader.sha256"
-python3 -B "$E/protocol.py" freeze
-(cd "$E" && python3 -B -c 'from protocol import verify_freeze; print(verify_freeze())')
-```
-
-Freeze rechecks the pilot source and output bindings, candidate and replay file hashes, passed audit, audit evidence and source manifest rows. It recomputes dispersion from the ledger and precision from dispersion and funnel counts. It publishes `results/protocol-freeze.json` exclusively, recording UTC time, Git revision and dirty flag, plan, register, cohort, assignments, extraction SQL, code and evidence digests, plus the length and SHA-256 of the downloader manifest through its last complete line. Verification hashes the canonical JSON record, rereads that exact manifest prefix and reconstructs the bound inputs. Later cells may append manifest rows. Retain the printed digest independently with the evaluation record.
-
-### 4. Confirmation and sensitivity analyses
-
-Run this block only after the accepted freeze. For each cell, the same acquisition, receipt verification and full extraction checks must pass. Confirmation verifies the freeze and per-cell audits, reconciles reader counts, fits on b–c and evaluates d–h with the registered seed and 10,000 paired draws.
-
-```bash
-for c in b c d e f g h; do usage_and_audit "$c"; done
-python3 -B "$E/protocol.py" confirm
-python3 - "$R" <<'PY'
-import json, sys
-from pathlib import Path
-r = Path(sys.argv[1])
-freeze = json.loads((r / "protocol-freeze.json").read_text())
-binding = json.loads((r / "confirmation/protocol.json").read_text())
-assert binding["freeze_sha256"] == freeze["sha256"]
-PY
-snaps=()
-for c in b c d e f g h; do
-    name=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["snapshot"])' \
-        "$R/extraction-audit-$c/passed.json")
-    snaps+=("$S/$name")
-done
-for variant in full-hours shorter pdt; do
-    python3 -B "$E/run.py" --phase confirm --local-extraction "${snaps[@]}" \
-        "--$variant" --out "$R/sensitivity-$variant"
-done
-```
-
-`results/confirmation/` contains `summary.json`, `report.md`, `diagnostics.json`, `development.json`, `issues.ndjson`, `closes.ndjson`, `ledger.ndjson` and `protocol.json`. Match cell, collection and issue timestamp across the journals. The issue records the action visible at cutoff; the close journal distinguishes feedback at close, matured outcomes and retrospective scores. Preserve the undefined-draw counts, reached gates, exposure denominators and input fingerprint when comparing runs.
-
-### 5. Manuscript tables and figures
-
-The following commands regenerate every scripted display and compile all manuscript tables. Supply the observed summary explicitly since the Makefile defaults to a different directory. The existence test prevents a missing summary from silently yielding a placeholder in a reproduction build.
-
-```bash
-summary="$R/confirmation/summary.json"
-test -s "$summary"
-make -C paper -B funnel
-make -C paper figures SUMMARY="$summary"
-make -C paper manuscript SUMMARY="$summary"
-```
-
-The output is `paper/manuscript/.build/main.pdf`; consult `main.log` for compilation diagnostics. Use the following map when assessing the PDF. Only the funnel table and the two figures have data-to-TeX generators. The other results tables in `results.tex` compile their existing cells, including literal pending entries. Completing those tables requires transcription or additional analyses and review against the released evidence.
-
-| Manuscript label | Evidence and generation |
+| Display | Generator and input |
 |---|---|
-| `tab:prior-work` | Authored comparison in `related-work.tex`, citations in `paper/references.bib`. The manuscript target typesets it. |
-| `tab:funnel` | `make -C paper -B funnel` reads the eight event CSVs by stage key via `figures/funnel.py` and writes `.build/funnel.tex`. Retain the distinction between proxy eligibility and audited exposure. |
-| `tab:audit` | Transcribe the full per-cell audit CSVs, coverage and initial-request exclusions from replay diagnostics, and the validated migration example. Identify counts and affected duration separately. |
-| `tab:pilot` | Use the pilot report, ledger, diagnostics, dispersion and precision, the freeze decision and subsequent cold-start equality check. |
-| `tab:primary` | Use confirmation summary `comparisons` for P, refresh and matched in registered order, with harm bounds, capacity intervals, undefined draws and gate status. Use paired method scores for achieved levels. |
-| `tab:cells` | Use the per-cell totals in those comparisons, `cell_exposure_share`, paired job counts and undefined-draw breakdowns. Keep normalized CPU-hours and observed instance-hours distinct. |
-| `fig:cells` | `figures/cells.py` reads `comparisons.P`, including cell and aggregate estimates, equal-cell interval and leave-one-cell-out values. The figures target writes `.build/cells.tex`. |
-| `tab:methods` | Use `secondary`, `supported`, `equivalence` in both directions, paired method metrics and the issue/close ledger for donor support, reuse, ages and fallbacks. Rows lacking a released paired contrast require separate analysis. |
-| `fig:equiv` | `figures/equivalence.py` plots `equivalence.forward` against the registered margins. The figures target writes `.build/equivalence.tex`. Both renderers require an observed confirmation label. |
-| `tab:sensitivity` | Use `close_time_only`, largest-decile exclusions, supported subsets, second-nearest donor and `family_bootstrap` from confirmation. Use the three separate variant summaries above for full hours, shorter windows and Pacific time. Coverage, scale, strata, same-week donors, parameter sweeps and cross-cell transfer require their own released estimates wherever the harness lacks the requested contrast. Keep missing rows pending. |
-| `tab:lab` | Requires physical trial logs and paired analysis for the same issued schedules. See the independent service evaluation below. |
+| Per-cell figure (main result) | `figures/cells.py` reads `results/confirmation/decisions.json` (checked against `confirmation.json` in release) and `results/confirmation-figures/cell-intervals.json` → `.build/cells.tex`. Draft: placeholder. Release: required. `make figures-dev` renders cells a and b. |
+| Hindsight ladder | `figures/ladder.py` reads `figures/data/dev-ladder.json` → `.build/ladder.tex`. For S0, S1 wide and S1×S2 wide, it shows the feasible saving (dot) and the dual bound (tick), using the `+resize` solves. |
+| Planning funnel | `figures/funnel.py` reads the pinned generation (`figures/data/funnel-generation.json`) for cells a–c, including c's reacquired CPU funnel → `.build/funnel.tex`. **TODO(d–h)**: pin d–h after their funnels have been regenerated. |
+| Request comparison | `decisions.json` `descriptive[]` rows for E-class vs Request and Autopilot-style vs Request. **TODO**: write a generator for this table; until then it is transcribed. |
+| Frontier | Artifact only. **TODO**: write a `frontier.csv` generator from the paired matured scores, and freeze the margin list before d–h are opened, or drop the sweep. |
 
-### Independent service evaluation for the lab table
-
-An authorized service evaluator uses `experiments/one-report-lab/` on a dedicated Linux Docker/cgroup-v2 host with kind, kubectl, PyYAML, an idle worker CPU and separate capacity for the client and control plane. Use the pinned environment and fixed load shape in the [lab README](../experiments/one-report-lab/README.md). The release must supply the selected cell, collection ID, issue timestamp, CPU conversion and worker CPU. With those values exported, the physical replay sequence is:
-
-```bash
-(
-    cd experiments/one-report-lab
-    : "${CELL:?}" "${COLLECTION:?}" "${ISSUE_US:?}" "${CORES_PER_UNIT:?}" "${WORKER_CPU:?}"
-    args="--ledger $R/confirmation/ledger.ndjson --cell $CELL --collection $COLLECTION"
-    args+=" --issue $ISSUE_US --cores-per-unit $CORES_PER_UNIT --shape load.csv"
-    args+=" --seconds-per-hour 15 --reps 4 --seed 20261124"
-    make plan NAME=selected-week ARGS="$args"
-    WORKER_CPU="$WORKER_CPU" make up
-    make run NAME=selected-week ARGS="$args"
-    python3 -B analyze.py "$S/one-report-lab/selected-week" > "$S/one-report-lab/selected-week/analysis.json"
-)
-```
-
-Four repeats are the lab README's example design; use the released repetition count for a matched reproduction. Archive the plan with ledger and load hashes, randomized order, host configuration, arrivals, resize events and counter samples. Verify each repeat contains P, Q-grid and E in each resource arm. Use the run-level metrics and within-repeat contrasts in `analysis.json`; retain failed or unresolved attempts and inspect raw timing for dispatch lag and block fractions. A synthetic plan or successful PDF build supplies no empirical service measurements.
+TODO: write a claim manifest. For each numerical claim, list the commit, the input and output digests, the method
+pair, the cohort, the estimator, the seed and the output field.

@@ -10,39 +10,56 @@ E-class, and we list every deviation.
 
 \paragraph{Development reuse.} Cell~a was inspected many times, and cells
 b and c were used for transfer checks after E-class was locked. Their
-numbers are development evidence. Only d--h, opened once after a dated,
-hashed freeze, support a confirmatory claim. The development record lists
-every configuration tried, including the failed predictor.
+numbers are development evidence. Only d--h, to be opened once after a
+dated, hashed freeze, can support a confirmatory claim. The development
+record lists every configuration tried, including the selector that did
+not advance.
 
-\paragraph{Which jobs and hours are visible?}
-A job must supply a lookback, close a report and survive the scored week
-with a common known initial request, which favours long-running jobs. We
-report exclusions at each step. Five-minute means smooth short bursts,
-and gaps around eviction or migration can hide a shortfall. We repeat the
-frequency analysis on fully observed hours and score late-arriving
-measurements separately. The 31-day window censors jobs at both ends.
-Alloc members are excluded from the primary cohort and reported as a
-stratum.
+\paragraph{Requests, reservations and capacity.}
+We score recorded requests. Borg's scheduler does not reserve exactly
+the request: it estimates each task's reservation from usage, lets
+non-production work run in the reclaimed difference, and throttles or
+kills non-production tasks if the estimate is wrong~\cite{verma2015borg}.
+A lower request in our replay therefore need not free the same amount of
+effective capacity. Usage, placement and replica counts are held fixed
+in replay, so the replay does not show whether released CPU would be
+used, or how placements and scaling would respond.
 
 \paragraph{What does a shortfall measure?}
 Borg requests generally acted as runtime limits, with occasional
-bursting~\cite{wilkes2020trace}. Usage above a lower candidate request is
-a lower bound on excess demand. Demand suppressed above the historical
-limit is unobserved, so the replay cannot show the benefit of raising a
-request. Reservation arithmetic is observable in both directions; service
-impact is not. We stratify by the recorded vertical-scaling mode. This
-paper measures no latency, throughput or throttling; a matched service
-replay would be needed for that.
+bursting~\cite{wilkes2020trace}, and Borg throttles CPU to the
+request~\cite{verma2015borg}. Logged usage may therefore reflect
+historical throttling and scaling decisions. Usage above a lower
+candidate request is a lower bound on excess demand, demand suppressed
+above the historical limit is unobserved, and the replay cannot show the
+benefit of raising a request. Reservation arithmetic is observable in
+both directions; service impact is not. We stratify by the recorded
+vertical-scaling mode. This paper measures no latency, throughput or
+throttling; a matched service replay would be needed for that.
+
+\paragraph{Which jobs and hours are visible?}
+A job must supply a lookback, close a report and survive the scored week
+with a common known initial request, which favours long-running jobs.
+The result describes the surviving cohort, not the whole cell: we report
+how much of each cell's population exposure survives each selection step
+in the artifact (\pending{} for d--h). Five-minute means smooth short
+bursts, and gaps around eviction or migration can hide a shortfall. We
+repeat the frequency analysis on fully observed hours and score
+late-arriving measurements separately. The 31-day window censors jobs at
+both ends. Alloc members are excluded from the primary cohort and
+reported as a stratum.
 
 \paragraph{Five cells and one week.}
-The estimand weights five cells equally over one post-update week. A few
-large jobs can dominate a cell: in development the 20 largest jobs carried
-most of each hindsight ceiling (Section~\ref{sec:ceilings}). A fleet-wide
-shock would affect all cells at once. The bootstrap resamples jobs within
-cells, conditional on the fitted rules and the week. We report per-cell
+The estimand weights five cells equally over one post-update week, and
+the inference is conditional on that week. A few large jobs can dominate
+a cell: in development the 20 largest jobs carried 57--81\% of the
+hindsight savings (Section~\ref{sec:ceilings}). A fleet-wide shock would
+affect all cells at once. The bootstrap resamples jobs within cells,
+conditional on the fitted rules and the week. We report per-cell
 estimates, the leave-one-cell-out range, a family-cluster bootstrap and a
 leave-largest-job sensitivity. Transfer to other weeks, clusters or
 Kubernetes deployments needs other data.
+% source: .state/analysis/gapdecomp/ceiling/ceilings-wide.json and b/ceilings-wide.json ("+resize" top20_share, 57.4% to 81.4%)
 
 \paragraph{Units and cost.}
 The trace normalizes CPU and supplies no physical cores per unit or bills.
@@ -51,10 +68,8 @@ node capacity a smaller request may free CPU without changing billed
 node-hours.
 
 \paragraph{Memory.}
-This paper covers CPU only. Memory requests may leave more headroom, since
-they often far exceed use, but
-% source: research/design/beating-autopilot-plan.md#memory-track-deferred
-memory shortfalls have different consequences and need their own audit
-and harm bounds. Memory is a separately registered follow-up study, and
-its outcomes on d--h stay sealed until that study is frozen.
+This paper covers CPU only. Memory shortfalls have different
+consequences and need their own audit and harm bounds. Memory is a
+separately registered follow-up study, and its outcomes on d--h stay
+sealed until that study is frozen.
 % source: research/design/publication-roadmap.md#decisions

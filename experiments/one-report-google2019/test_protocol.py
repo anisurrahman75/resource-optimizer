@@ -45,6 +45,90 @@ class PrecisionTest(unittest.TestCase):
             z = NormalDist().inv_cdf
             mde = (z(.975)+z(.8))*cap["sd"]*math.sqrt(sum(1/(10*i) for i in range(1,6)))/5
             self.assertIn(f"{100*mde:.5g} pp",text)
+            self.assertTrue(text.startswith("# LEGACY: projected day-28 precision for grid E versus P"))
+
+    def test_primary_projection_is_e_class_versus_autopilot_on_the_amended_cohort(self):
+        import amended_eval
+        import stats
+        from precision import primary_dispersion, primary_projection
+        from statistics import NormalDist
+        def s(r, hits=0, v=0.0, changes=0):
+            return dict(r=r, hits=hits, count=10, v=v, time=10, changes=changes, cost=0, excess95=0)
+        with TemporaryDirectory() as tmp:
+            ledger = Path(tmp)/"ledger"
+            rows = []
+            for ident, (e, a) in enumerate([(9, 10), (8, 10), (12, 10), (5, 6), (7, 7)]):
+                scores = dict(E=s(1), P=s(1), **{"E-class": s(e, hits=ident % 2, v=.01*ident, changes=ident % 3),
+                                                 "Autopilot-style": s(a, v=.01)})
+                rows.append(dict(resource="cpu", cell="a", id=ident, issue=time_at(3), disposition="closed",
+                                 audit=dict(prior_exposure=ident), issued_scores=scores))
+            rows.append(dict(rows[0], id=90, disposition="attrition", issued_scores={}))    # not in the cohort
+            rows.append(dict(rows[0], id=91, issue=time_at(2)))                             # other issue week
+            ledger.write_text("".join(json.dumps(r)+"\n" for r in rows))
+            pilot = primary_dispersion(ledger)
+            self.assertEqual((pilot["contrast"], pilot["collections"], pilot["trimmed_collections"]),
+                             ("cpu/E-class-Autopilot-style", 5, 4))
+            self.assertEqual((pilot["min_reduction"], pilot["harm_limits"]), ("1/10", [.01, 0, 1]))
+            # Each point is stats.compare's for the primary contrast on amended_eval's cohort.
+            data = amended_eval.load(ledger, "cpu")
+            compared = stats.compare(data, "Autopilot-style", 20, method="E-class")["point"]
+            names = list(pilot["endpoints"])
+            for name, expected in zip(names, compared):
+                self.assertAlmostEqual(pilot["endpoints"][name]["point"], float(expected))
+            terms = [(10-9, 10), (10-8, 10), (10-12, 10), (6-5, 6), (0, 7)]
+            point = sum(x for x, _ in terms)/sum(y for _, y in terms)
+            denom = sum(y for _, y in terms)/5
+            from statistics import stdev
+            sd = stdev((x-point*y)/denom for x, y in terms)
+            self.assertAlmostEqual(pilot["endpoints"]["Capacity reduction"]["sd"], sd)
+            pilot = json.loads(json.dumps(pilot, default=float))
+            sizes = dict(d=100, e=200, f=300, g=400, h=500)
+            text = primary_projection(pilot, sizes)
+            z = NormalDist().inv_cdf
+            se = sd*math.sqrt(sum(1/n for n in sizes.values()))/5
+            mde = max(.1, z(.975)*se)+z(.8)*se
+            self.assertIn(f"true reduction ≥ {100*mde:.5g} pp", text)
+            self.assertIn(f"| {100*se:.5g} pp |", text)
+            self.assertIn("point ≥ 10% and 95% lower end > 0", text)
+            self.assertIn("one-sided 95% upper bound ≤ 1 pp", text)
+            self.assertTrue(text.startswith("# Projected day-28 power for the confirmatory contrast: "
+                                            "cpu/E-class-Autopilot-style"))
+            power = NormalDist().cdf((point-max(.1, z(.975)*se))/se)
+            self.assertIn(f"| {power:.3f} |", text)
+            # The shared shock is an assumed stress scenario; its capacity-only threshold is labelled as such.
+            shock = sd*math.hypot(math.sqrt(sum(1/n for n in sizes.values()))/5, .1)
+            self.assertIn("| Top decile by prior exposure removed | Shared shock (assumed 10% multiplier) |", text)
+            self.assertIn("Capacity-only 80% power threshold under the assumed shared shock (10% multiplier, "
+                          f"not estimated): true reduction ≥ {100*(max(.1, z(.975)*shock)+z(.8)*shock):.5g} pp.", text)
+            self.assertIn("not a conservative bound", text)
+            # With positive capacity SE the capacity marginal at its own 80% threshold is 0.8.
+            self.assertIn("80% power threshold, with pilot-like harms: between ", text)
+            rows[1] = dict(rows[1], cell="b")
+            ledger.write_text("".join(json.dumps(r)+"\n" for r in rows))
+            with self.assertRaisesRegex(ValueError, "isolated pilot"):
+                primary_dispersion(ledger)
+
+    def test_joint_at_threshold_uses_the_actual_capacity_marginal(self):
+        """Constant capacity (zero SE): the point equals the truth, so passing at the threshold is certain, not 0.8."""
+        from precision import primary_dispersion, primary_projection
+        def s(r):
+            return dict(r=r, hits=0, count=10, v=0.0, time=10, changes=0, cost=0, excess95=0)
+        with TemporaryDirectory() as tmp:
+            ledger = Path(tmp)/"ledger"
+            rows = [dict(resource="cpu", cell="a", id=ident, issue=time_at(3), disposition="closed",
+                         audit=dict(prior_exposure=ident),
+                         issued_scores=dict(E=s(1), P=s(1), **{"E-class": s(4*r), "Autopilot-style": s(5*r)}))
+                    for ident, r in enumerate((1, 2, 3, 4, 5))]
+            ledger.write_text("".join(json.dumps(r)+"\n" for r in rows))
+            pilot = json.loads(json.dumps(primary_dispersion(ledger), default=float))
+            cap = pilot["endpoints"]["Capacity reduction"]
+            self.assertAlmostEqual(cap["point"], .2)
+            self.assertEqual(cap["sd"], 0)
+            text = primary_projection(pilot, dict(d=100, e=200, f=300, g=400, h=500))
+            self.assertIn("true reduction ≥ 10 pp", text)
+            self.assertIn("At a true reduction equal to the 80% power threshold, with pilot-like harms: "
+                          "between 1.000 and 1.000 (Fréchet bounds; 1.000 if the endpoints were independent).", text)
+            self.assertNotIn("0.800", text)
 
 
 @unittest.skipUnless(shutil.which(CLI), "local DuckDB CLI required")
@@ -378,6 +462,17 @@ class ProtocolTest(unittest.TestCase):
             undated.write_text(text)
             cpu("freeze","--approved-amendment-sha256",sha(amendment),"--development-record",undated,
                 error="dated log")
+        # The freeze binds the confirmatory contrast's planning projection, written once from the pilot ledger.
+        cpu("freeze","--approved-amendment-sha256",sha(amendment),"--development-record",devrec,
+            error="run cpu_protocol.py precision")
+        cpu("precision",resource="memory",error="ONE_REPORT_RESOURCE=cpu")
+        cpu("precision")
+        primary = results/"cpu/pilot-a-primary"
+        self.assertIn("cpu/E-class-Autopilot-style",(primary/"precision.md").read_text())
+        self.assertEqual(json.loads((primary/"dispersion.json").read_text())["collections"],
+                         json.loads((results/"cpu/pilot-a/dispersion.json").read_text())["collections"])
+        self.assertTrue((results/"cpu/pilot-a/precision.md").read_text().startswith("# LEGACY"))
+        cpu("precision",error="FileExistsError")
         cpu("freeze","--approved-amendment-sha256","0"*64,"--development-record",devrec,error="amendment SHA-256")
         cpu("freeze","--approved-amendment-sha256",sha(amendment),"--development-record",devrec,
             resource="memory",error="ONE_REPORT_RESOURCE=cpu")
@@ -385,6 +480,7 @@ class ProtocolTest(unittest.TestCase):
         record = freeze.read_bytes()
         self.assertEqual(json.loads(record)["record"]["scope"],"cpu")
         self.assertEqual(set(json.loads(record)["record"]["chains"]),{"cpu"})
+        self.assertEqual(json.loads(record)["record"]["precision"]["contrast"],"cpu/E-class-Autopilot-style")
         # One freeze of either kind: the legacy freezer refuses, its verifier rejects the CPU record.
         approved = sha(root/"research/design/memory-extension.md")
         cmd("freeze","--approved-design-sha256",approved,error="FileExistsError")
@@ -395,13 +491,20 @@ class ProtocolTest(unittest.TestCase):
         cpu("verify",resource="memory",error="cannot confirm memory")
         for path,marker in [(amendment,"approved amendment"),(devrec,"development_record"),
                             (exp/"frozen/freezecand.json","frozen E-class table"),
-                            (exp/"amended_eval.py","pilot inputs"),(exp/"cpu_protocol.py","pilot inputs")]:
+                            (exp/"amended_eval.py","pilot inputs"),(exp/"cpu_protocol.py","pilot inputs"),
+                            (results/"cpu/pilot-a-primary/precision.md","primary precision table"),
+                            (results/"cpu/pilot-a-primary/dispersion.json","protocol freeze mismatch: precision")]:
             before = path.read_bytes()
             path.write_bytes(before+b"\n")
             cpu("confirm",error=marker)
             self.assertFalse((results/"confirmation").exists())
             self.assertFalse((results/"confirmation.claim").exists())
             path.write_bytes(before)
+        spread = results/"cpu/pilot-a-primary/dispersion.json"
+        before = spread.read_bytes()
+        spread.write_text(json.dumps(dict(json.loads(before),collections=99),indent=2,sort_keys=True)+"\n")
+        cpu("confirm",error="primary precision dispersion differs from the pilot ledger")
+        spread.write_bytes(before)
         freeze.write_bytes(record.replace(b'"dirty":', b'"altered":'))
         cpu("confirm",error="record hash differs")
         freeze.write_bytes(record)
@@ -530,6 +633,11 @@ class ProtocolTest(unittest.TestCase):
     def staged(self, root, exp, results, env, cpu, snapshots, single):
         out = results/"confirmation"
         cpu("stage","evaluate","d",error="open the campaign")
+        table = results/"cpu/pilot-a-primary/precision.md"
+        before = table.read_bytes()
+        table.write_bytes(before+b"\n")
+        cpu("stage","fit","b",error="primary precision table")      # the light verifier binds it as well
+        table.write_bytes(before)
         cpu("stage","fit","d",error="does not take cell d")
         cpu("reduce-fit",error="complete.json")
         cpu("stage","fit","b",error="disk gate for b",ONE_REPORT_DISK_MARGIN_GB="1e9")   # refused before any claim

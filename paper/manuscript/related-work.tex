@@ -1,76 +1,47 @@
 \section{Related Work}
-\paragraph{Production vertical autoscalers.}
-Autopilot sizes Borg jobs from moving-window statistics of their usage
-and also evaluates alternative limits from historical costs, charging for
-changes and drawing on related executions~\cite{rzadca2020autopilot}. We
-use its serving moving-window rule as the primary comparator, adapted to
-a weekly cadence. The Kubernetes Vertical Pod Autoscaler recommends
-container requests from decayed usage histograms~\cite{kubernetes2026vpa};
-we replay a VPA-style target as a descriptive reference.
-CaaSPER resizes database CPU online and measures throttling and
-performance~\cite{pavlenko2024caasper}; our replay measures reservation and
-shortfall, not service.
+\paragraph{Autopilot.}
+Autopilot sizes Borg jobs from moving-window statistics of their usage,
+updates continuously, and also runs an ML recommender that evaluates
+alternative limits from historical costs~\cite{rzadca2020autopilot}. We
+do not reproduce it: we adapt one of its serving rules to a weekly
+cadence as the baseline and measure what a locked rule that also reads
+one closed job report saves relative to it.
 
-\paragraph{The Borg trace.}
-Tirmazi et al.\ compare peak CPU slack across vertical-scaling modes in
-the 2019 trace~\cite{tirmazi2020borg}. Bashir et al.\ study overcommitment
-on cell~a, capping usage at the historical limit to model
-contention~\cite{bashir2021limit}. Van Loo et al.\ characterize one
-cell~\cite{vanloo2022characterization}. We instead fix a week of requests
-before it starts and score reserved CPU-unit-hours and shortfall on the
-same observed instance-time, keeping uncapped five-minute means.
+\paragraph{Borg resource reclamation.}
+Borg estimates each task's reservation from fine-grained usage, starting
+at the limit and decaying towards usage plus a safety margin, and
+schedules non-production work into the reclaimed
+difference~\cite{verma2015borg}. Reclamation acts below the request at
+run time; our replay changes the recorded request itself, a week ahead,
+and scores reservation and shortfall against that request.
 
-\paragraph{Pooling and transfer.}
-Shrunken-SAA combines each problem's empirical distribution with a pooled
-anchor~\cite{gupta2022pooling}; E-class applies the same arithmetic to a
-class prior and one weekly report. Resource Central predicts properties of
-new VMs from fleet and subscription history~\cite{cortez2017resourcecentral},
-Quasar combines fleet knowledge with brief profiling~\cite{delimitrou2014quasar},
-and AWARE transfers autoscaling policies with reinforcement
-learning~\cite{qiu2023aware}. These motivate our pooled-refresh and
-matched-other controls, which ask whether equally recent evidence from
-other jobs does as well as the job's own report; we report them
-descriptively.
+\paragraph{Peak-prediction overcommitment.}
+Bashir et al.\ define a peak oracle, an overcommit policy with perfect
+knowledge of future task usage, and build practical policies that
+predict machine-level peaks; their simulator caps task usage at limits,
+and in production their policies increased usable CPU
+capacity~\cite{bashir2021limit}. Their action is machine-level
+overcommitment on a different population; ours is a per-job request,
+and our hindsight analysis bounds a request menu rather than a machine
+peak.
+% source: research/literature/one-report-personalization-prior-work/review.md (Bashir et al. row: simulator caps usage at limits; machine overcommit; different action and population)
 
-\paragraph{Forecast-based provisioning.}
-Theta-Scan picks recurrent periods by held-out error and measures both
-frequency and degree of provisioning errors~\cite{berral2021thetascan}.
-ROS predicts next-day VM reservations from the previous week's
-demand~\cite{shi2022ros}. Seagull schedules backups from day-ahead load
-forecasts~\cite{poppe2020seagull}. Table~\ref{tab:prior-work} summarizes
-the evidence each design uses.
+\paragraph{CaaSPER.}
+CaaSPER vertically autoscales the CPU of Kubernetes database services,
+blending reactive and proactive strategies, and measures throttling and
+CPU utilization against targets~\cite{pavlenko2024caasper}. It acts
+online on service measurements; we evaluate weekly requests on a trace
+and measure reservation and shortfall, not service.
 
-\begin{table*}[t]
-\caption{Evidence available when each method decides. Frozen schedule asks
-whether the method commits a week of requests before observing that
-week. The freshness control substitutes another workload's report from
-the same closed week. A dash means the cited design does not describe
-that feature.}
-\label{tab:prior-work}
-\centering\small
-\setlength{\tabcolsep}{3pt}
-\begin{tabular}{@{}>{\raggedright\arraybackslash}p{.145\linewidth}
->{\raggedright\arraybackslash}p{.15\linewidth}
->{\raggedright\arraybackslash}p{.13\linewidth}
->{\raggedright\arraybackslash}p{.135\linewidth}
->{\raggedright\arraybackslash}p{.16\linewidth}
->{\raggedright\arraybackslash}p{.075\linewidth}
->{\raggedright\arraybackslash}p{.11\linewidth}@{}}
-\toprule
-Study & Decision & Horizon & Uses own history & Uses fleet or peers &
-Frozen schedule & Controls for freshness \\
-\midrule
-Autopilot~\cite{rzadca2020autopilot} & Job limits & Rolling update & Usage and costs & Related executions & --- & --- \\
-VPA~\cite{kubernetes2026vpa} & Container requests & Rolling update & Container samples & --- & --- & --- \\
-Shrunken-SAA~\cite{gupta2022pooling} & Order quantity in inventory study & Per decision & Item samples & Pooled anchor & --- & --- \\
-Quasar~\cite{delimitrou2014quasar} & Resources and placement & Admission, then revision & Brief profiling & Other workload profiles & --- & --- \\
-AWARE~\cite{qiu2023aware} & Autoscaling action & Online control & Target interactions & Policy transfer & --- & --- \\
-Theta-Scan~\cite{berral2021thetascan} & Vertical sizing & Forecast interval & Recurrent load & --- & --- & --- \\
-Resource Central~\cite{cortez2017resourcecentral} & VM placement support & VM arrival & None at arrival & Fleet and subscription history & --- & --- \\
-ROS~\cite{shi2022ros} & VM reservation & Day ahead, with revisions & Tenant demand & Demand classes & --- & --- \\
-CaaSPER~\cite{pavlenko2024caasper} & Database CPU & Online resize & Usage and throttling & --- & --- & --- \\
-\midrule
-This study & CPU requests & Week ahead & One closed report & Class prior; peer reports as controls & Yes & Same-week controls \\
-\bottomrule
-\end{tabular}
-\end{table*}
+\paragraph{Other work.}
+The Kubernetes Vertical Pod Autoscaler recommends container requests from
+decayed usage histograms~\cite{kubernetes2026vpa}; we replay a VPA-style
+target as a descriptive reference (Section~\ref{sec:method}). Tirmazi et
+al.\ compare peak CPU slack across vertical-scaling modes in the 2019
+trace~\cite{tirmazi2020borg}, and Van Loo et al.\ characterize one
+cell~\cite{vanloo2022characterization}. Shrunken-SAA pools each problem's
+empirical distribution with an anchor~\cite{gupta2022pooling}; E-class
+applies the same arithmetic to a class prior and one weekly report.
+Forecast-based provisioning chooses recurrent periods by held-out
+error~\cite{berral2021thetascan} or predicts next-day VM reservations
+from the previous week~\cite{shi2022ros}.

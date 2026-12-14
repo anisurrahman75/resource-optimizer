@@ -6,6 +6,11 @@ and writes the same canonical record path, results/protocol-freeze.json, with an
 only one freeze of either kind can exist. The record also binds the amendment, the locked E-class table, the
 amended evaluator and a dated development record; the maintainer supplies the amendment digest they approved.
 
+precision writes results/cpu/pilot-a-primary: the planning projection of the confirmatory contrast (CPU E-class vs
+shared Autopilot-style, amended harms, matured cohort) from the pilot ledger and the d-h planning counts. The freeze
+and both verifiers recompute and bind it; the pilot's own precision.md is the legacy grid E vs P report.
+
+    python3 -B cpu_protocol.py precision
     python3 -B cpu_protocol.py freeze --approved-amendment-sha256 HEX --development-record PATH
     python3 -B cpu_protocol.py verify
     python3 -B cpu_protocol.py confirm [--retry REASON]
@@ -49,6 +54,9 @@ SCORED_CELLS = "bcdefgh"
 AMENDMENT = amended_eval.AMENDMENT
 DECISION_CELLS = tuple(ASSIGNMENT["confirmation"])
 DRAWS = 10000
+PILOT = RESULTS/"cpu"/"pilot-a"
+PRIMARY_PRECISION = RESULTS/"cpu"/"pilot-a-primary"
+PRECISION_FILES = ("dispersion.json", "precision.md")
 
 
 def relative(path):
@@ -78,6 +86,45 @@ def rule():
                 deferred=["memory (scope change, 2026-12-05)", "per-instance Autopilot (shared rule)"])
 
 
+def primary_precision():
+    """The confirmatory contrast's dispersion and projection, from the bound pilot ledger and planning funnels."""
+    import precision
+    ledger = PILOT/"ledger.ndjson"
+    if read(PILOT/"pilot-input.json")["outputs"]["ledger.ndjson"] != digest(ledger):
+        raise ValueError("pilot ledger differs from its binding; repeat pilot")
+    pilot = json.loads(json.dumps(precision.primary_dispersion(ledger), default=float))
+    return pilot, precision.primary_projection(pilot, precision.planned_sizes(protocol.planning_funnels(), "cpu"))
+
+
+def write_precision():
+    """Publish results/cpu/pilot-a-primary once, atomically."""
+    if PROFILE.name != "cpu":
+        raise ValueError("the primary precision report runs with ONE_REPORT_RESOURCE=cpu")
+    if PRIMARY_PRECISION.exists():
+        raise FileExistsError(PRIMARY_PRECISION)
+    pilot, text = primary_precision()
+    with TemporaryDirectory(dir=RESULTS, prefix=".precision-") as tmp:
+        out = Path(tmp)/"precision"
+        out.mkdir()
+        writejson(out/"dispersion.json", pilot)
+        (out/"precision.md").write_text(text)
+        out.rename(PRIMARY_PRECISION)
+    return PRIMARY_PRECISION
+
+
+def precision_binding():
+    """Recompute the primary precision report; it must equal the published files, which the freeze binds."""
+    if not all((PRIMARY_PRECISION/name).is_file() for name in PRECISION_FILES):
+        raise ValueError("no primary precision report; run cpu_protocol.py precision")
+    pilot, text = primary_precision()
+    if read(PRIMARY_PRECISION/"dispersion.json") != pilot:
+        raise ValueError("primary precision dispersion differs from the pilot ledger")
+    if (PRIMARY_PRECISION/"precision.md").read_text() != text:
+        raise ValueError("primary precision table differs from its dispersion and planning counts")
+    return dict(contrast=pilot["contrast"], pilot_ledger_sha256=digest(PILOT/"ledger.ndjson"),
+                files={relative(PRIMARY_PRECISION/n): digest(PRIMARY_PRECISION/n) for n in PRECISION_FILES})
+
+
 def dated(text):
     """True if the text holds at least one valid calendar date (YYYY-MM-DD, also inside an ISO timestamp)."""
     for match in re.finditer(r"(?<!\d)(\d{4}-\d{2}-\d{2})(?!\d)", text):
@@ -98,7 +145,8 @@ def freeze_inputs(development_record):
     if not dated(dev.read_text(encoding="utf-8")):
         raise ValueError("the development record must be a dated log (YYYY-MM-DD entries)")
     return dict(schema=SCHEMA, scope="cpu", chains=dict(cpu=cpu_chain()), assignment=ASSIGNMENT,
-                files=files, rule=rule(), development_record=dict(path=relative(dev), sha256=digest(dev)))
+                files=files, rule=rule(), development_record=dict(path=relative(dev), sha256=digest(dev)),
+                precision=precision_binding())
 
 
 def freeze(approved_amendment, development_record):
@@ -424,7 +472,7 @@ def verify_staged():
     import run
     files = {relative(q): digest(q) for q in (AMENDMENT, run.FROZEN, EXPERIMENT/"amended_eval.py")}
     current = dict(schema=SCHEMA, scope="cpu", assignment=ASSIGNMENT, files=files, rule=rule(),
-                   development_record=dict(path=relative(dev), sha256=digest(dev)))
+                   development_record=dict(path=relative(dev), sha256=digest(dev)), precision=precision_binding())
     for key, value in current.items():
         if record.get(key) != value:
             raise ValueError(f"protocol freeze mismatch: {key}")
@@ -969,6 +1017,7 @@ def main(argv=None):
     lock.add_argument("--approved-amendment-sha256", required=True)
     lock.add_argument("--development-record", type=Path, required=True)
     commands.add_parser("verify")
+    commands.add_parser("precision", help="write the confirmatory contrast's planning projection")
     go = commands.add_parser("confirm")
     go.add_argument("--retry", help="reason for repeating an interrupted confirmation")
     step = commands.add_parser("stage", help="staged confirmation: one cell")
@@ -981,6 +1030,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.command == "freeze":
         print(freeze(args.approved_amendment_sha256, args.development_record))
+    elif args.command == "precision":
+        print(write_precision())
     elif args.command == "verify":
         print(*verify_freeze())
     elif args.command == "stage":

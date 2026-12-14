@@ -10,41 +10,40 @@
 \raggedbottom
 \acmConference[Middleware '27]{Middleware 2027, Experimentation and Deployment Track}{2027}{}
 % Title and alternatives: paper/title-recommendations.md
-\title{How Much CPU Can One Weekly Report Save? A Trace Replay of Rightsizing in Borg}
+\title{Weekly CPU Rightsizing in Borg: Baseline Savings and the Value of One Closed Report}
+% Required subtitle: track, cycle and submission number.
+% source: research/design/publication-roadmap.md#venues-checked-2026-12-13; .state/codex/ms-review.out (item 3)
+\subtitle{Experimentation and Deployment, Summer cycle, Submission \#\todo{number}}
 \author{Anonymous Author(s)}
 \begin{document}
 \begin{abstract}
-Many operators review CPU requests once a week. We measure what that
-weekly update is worth in a paired replay of the public 2019 Borg trace.
-Each method issues one CPU request per job for the next week. We score
-reserved CPU-unit-hours, shortfall frequency, shortfall volume and
-request changes on the usage the trace observed. We report two
-comparisons. The first is against carrying each job's original request
-forward. On two development cells, a weekly Autopilot-style update
-reserved 25\% and 40\% less CPU than that baseline.
+We evaluate week-ahead CPU rightsizing in an audited replay of the
+public 2019 Borg trace. Each method issues one CPU request per job for
+the next week, and we score reserved CPU-unit-hours, shortfall
+frequency, shortfall volume and resizes on the same paired job-weeks.
+On two development cells, weekly Autopilot-style adaptation reserved
+25.3\% and 39.8\% less than carrying forward the initial request, with
+different shortfall trade-offs: shortfall frequency fell by 16.3
+percentage points on one cell and rose by 2.55 points on the other.
 % source: research/design/development-record.md#request-contrasts-for-the-locked-rule-2026-12-13 (25.3% a, 39.8% b)
-The second is against a weekly adaptation of Autopilot's moving-window
-recommender. Our locked rule keeps the Autopilot-style level unless a
-class prior and the job's last weekly report both favour a cheaper
-variant. On the same cells its saving over Autopilot-style was
-$-0.07\%$ and $0.40\%$, so in practice it matched Autopilot-style.
-% source: research/design/development-record.md#cell-a-cpu-2026-12-05 (acceptance) and #cell-b-transfer-cpu-2026-12-12
-In hindsight, a wider menu with selective daily profiles could have
-saved 12--15\% within the harm bounds.
-% source: research/design/development-record.md#final-cpu-tuning-round-on-cells-a-and-b-2026-12-12-to-2026-12-13 (12.33% a, 14.79% b)
-A predictor that chose from that menu at issue time failed the harm
-bounds, so we report the gap as unrealised opportunity. The confirmatory
-test asks whether the locked rule saves at least 10\% against
-Autopilot-style within three harm bounds. Its order, margins and code
-are frozen and hashed before five sealed cells are opened. Its result
-is \pending{}.
+% source: research/design/development-record.md#request-row-harms-2026-12-14 (frequency -16.30 pt a, +2.55 pt b)
+The locked E-class rule, which also reads one closed job report, saved
+$-0.073\%$ and $+0.396\%$ relative to weekly Autopilot-style, far below
+our 10\% target; no equivalence test was run.
+% source: research/design/development-record.md#pre-freeze-amendment-verification-2026-12-13 (-0.073% a, +0.396% b)
+On five held-out cells, the frozen test yields \pending{} (effect,
+interval and harm disposition).
+A development-only hindsight analysis finds feasible allocations that
+save 12.33\% and 14.79\% in a wider menu with selective daily profiles,
+under pooled point constraints, but a tested issue-time selector did not
+clear its predeclared advancement rule.
+% source: .state/analysis/gapdecomp/ceiling/ceilings-wide.json and b/ceilings-wide.json ("S1xS2 wide +resize" saving); research/design/development-record.md#final-cpu-tuning-round-on-cells-a-and-b-2026-12-12-to-2026-12-13
 \end{abstract}
 \ccsdesc[500]{Computer systems organization~Cloud computing}
 \ccsdesc[300]{General and reference~Evaluation}
 \keywords{CPU requests, vertical autoscaling, rightsizing, trace replay, Borg}
 \maketitle
 \input{introduction}
-\input{problem-statement}
 \input{method}
 \input{experimental-design}
 \input{development}
@@ -53,11 +52,6 @@ is \pending{}.
 \input{related-work}
 \input{conclusion}
 \input{artifact}
-\section{Ethical Considerations}
-The study uses the public ClusterData2019 trace. The matched-other control
-groups related executions by within-cell user and job identifiers. We use
-them only to exclude related donors, report aggregate outcomes and use
-synthetic identifiers in worked examples.
 \clearpage
 \bibliographystyle{ACM-Reference-Format}
 \begingroup
@@ -65,7 +59,28 @@ synthetic identifiers in worked examples.
 \bibliography{references}
 \endgroup
 % Required by the Middleware 2027 call: placed after the bibliography.
-% source: research/design/publication-roadmap.md#venues-checked-2026-12-13
+% source: research/design/publication-roadmap.md#venues-checked-2026-12-13; .state/codex/ms-review.out (item 3)
+\section*{Ethical Considerations}
+The study uses the public ClusterData2019 trace. The matched-other control
+groups related executions by within-cell user and job identifiers. We use
+them only to exclude related donors, report aggregate outcomes and use
+synthetic identifiers in worked examples.
+% Required by the Middleware 2027 call: placed after the bibliography.
+% source: research/design/publication-roadmap.md#venues-checked-2026-12-13; .state/codex/artifact-figs.out (item 3, draft disclosure)
 \section*{Generative AI Usage}
-\todo{final disclosure of generative AI use, to be written by the authors.}
+Claude (Anthropic) implemented the extraction, audit, replay and analysis
+software, executed the analysis runs, designed and implemented storage
+and job orchestration, and drafted and substantially revised the
+manuscript. Codex (OpenAI, GPT-6.2-Sol) contributed to the research
+design and reviewed the protocol, code, analyses, interpretation and
+manuscript. The project maintainer delegated day-to-day research
+execution to these tools. Numerical claims are linked through source
+comments in the manuscript to dated evidence records that identify the
+inputs, checksums and execution revisions. Validation included automated
+tests, provenance and replay checks, and cross-review by Codex.
+\todo{the human authors confirm the exact tool and model names, the scope
+of their use, and that every reported result is backed by the stated
+checks; after personally reviewing the final claims, figures, citations,
+code and evidence, add a sentence saying so and accepting responsibility
+for the work.}
 \end{document}

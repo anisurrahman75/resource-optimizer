@@ -1,65 +1,96 @@
-\section{Introduction}
+\section{Introduction}\label{sec:intro}
 A CPU request decides how much of a node a scheduler sets aside for a
-container~\cite{k8sresources}. Requests are often set once, when a job is
-deployed, and then left alone. A common remedy is a weekly review: the
-operator looks at last week's usage and issues new requests for the next
-seven days. This paper asks two plain questions about that review on a
-large production trace. How much CPU does a weekly update save compared
-with leaving the original request in place? And how much can a learned
-rule add on top of a strong weekly recommender?
+container, and it sets the CPU share a container receives under
+contention; a limit is a separate execution
+constraint~\cite{k8sresources}. In Borg the limit decides quota admission
+and machine feasibility, and many users request more than their tasks
+will use~\cite{verma2015borg}. A request below a job's demand risks
+slowdown; Borg requests generally acted as runtime limits, with
+occasional bursting~\cite{wilkes2020trace}. Recommenders such as
+Autopilot already set requests from recent usage~\cite{rzadca2020autopilot}.
+This paper asks an operator's question: \emph{if a weekly baseline
+recommender is already available, what does a rule that also reads one
+closed job report gain over it?} We measure a locked rule against the
+baseline; separating the report's own contribution from the rule's class
+prior and choice menu would need an ablation, which we did not run.
 
-We answer both with a paired replay of the public 2019 Borg
+\paragraph{Setting.} A workload is one job collection within a cell. At
+issue time \(t\) the operator assigns one per-instance CPU request for
+the next 168 hours, and every running instance of the job receives it.
+Replica counts, placements and arrivals follow the observed trace. A
+\emph{report} records how each candidate request would have performed on
+the job's last closed week of observed usage. Write \(k\) for the number
+of eligible reports closed for the job before a decision. Our
+confirmatory decision is at \(k=1\), the earliest point at which the
+job's own outcomes can change a choice. The operator wants less reserved
+CPU without more harm, so we compare reserved CPU-unit-hours and require
+that shortfall frequency, shortfall volume and resizes stay within bounds
+fixed before the comparison (Section~\ref{sec:design}).
+
+We answer with a paired replay of the public 2019 Borg
 trace~\cite{tirmazi2020borg,wilkes2020trace}. Every method sees the same
-seven days of history, issues one request per job for the next 168 hours,
-and is scored on the same observed usage. We measure reserved
-CPU-unit-hours together with three harms: how often usage exceeded the
-request, by how much, and how many request changes the operator would
-enact. We name the comparators explicitly:
-\emph{Request} carries each job's original Borg request forward;
-\emph{Autopilot-style} is a weekly adaptation of the moving-window
-recommender of Autopilot~\cite{rzadca2020autopilot}; and \emph{E-class}
-is our locked rule, which keeps the Autopilot-style level unless a class
-prior and the job's own last weekly report both favour a cheaper variant.
+seven days of history, issues one request per job for the next week and
+is scored on the same observed usage. The comparators are
+\emph{Request}, which carries each job's initial request forward;
+\emph{Autopilot-style}, a weekly adaptation of one published
+moving-window rule of Autopilot~\cite{rzadca2020autopilot}; and
+\emph{E-class}, our locked rule. E-class issues the Autopilot-style level
+unless a shrunken combination of a class prior and the job's own last
+report favours a cheaper near variant (Section~\ref{sec:eclass}).
+Request is a counterfactual baseline: a comparison with it changes the
+rule that sets the request as well as whether the request is updated.
 
-The development evidence gives a clear and uneven picture.
-Against Request, weekly Autopilot-style updates reserved 25.3\% less
-CPU on cell~a and 39.8\% less on cell~b; E-class reserved 25.2\% and
-40.1\% less.
+\paragraph{Development evidence.} On the paired a/b exposures, weekly
+Autopilot-style adaptation reserved 25.3\% and 39.8\% less than carrying
+forward the initial request.
 % source: research/design/development-record.md#request-contrasts-for-the-locked-rule-2026-12-13
-Against Autopilot-style, E-class's saving was $-0.07\%$ on cell~a (it
-reserved slightly more) and $0.40\%$ on cell~b, inside all three harm
-bounds on cell~b.
-% source: research/design/development-record.md#cell-a-cpu-2026-12-05 (acceptance: -0.07% [-1.27, +0.88]) and #cell-b-transfer-cpu-2026-12-12 (+0.40% [+0.19, +0.69])
-Most of the saving therefore comes from updating at all, and a strong
-weekly recommender already captures it. The gain from learning on top of
-it is a fraction of a percent. In hindsight, a richer weekly choice
-could have saved 12.33\% (cell~a) and 14.79\% (cell~b) relative to
-Autopilot-style.
-% source: research/design/development-record.md#final-cpu-tuning-round-on-cells-a-and-b-2026-12-12-to-2026-12-13
-These ceilings use knowledge of the outcome week. A bounded predictor
-built to reach them at issue time failed its pre-declared harm bounds in
-every cell and stage. We report them as opportunity, not as results.
+The trade-off differs by cell. On cell~a it also lowered shortfall
+frequency by 16.3 percentage points; on cell~b it raised shortfall
+frequency by 2.55 points (one-sided upper bound 3.52), with a positive
+adjusted volume gap. On both cells it added about 0.6--0.8 resize epochs
+per job-week (Table~\ref{tab:dev}).
+% source: research/design/development-record.md#request-row-harms-2026-12-14 (a -16.30 pt; b +2.55 pt [3.52], volume gap +8.84e-6 [+2.69e-5]; resizes +0.579, +0.772)
+The locked E-class rule saved $-0.073\%$ ($[-1.275, +0.875]$) relative
+to weekly Autopilot-style on cell~a, where the volume gate failed, and
+$+0.396\%$ ($[+0.189, +0.691]$) on cell~b, where all three harm gates
+passed. Both estimates are far below the 10\% point target. We ran no
+equivalence test.
+% source: research/design/development-record.md#pre-freeze-amendment-verification-2026-12-13 and #cell-a-cpu-2026-12-05 (cell-a acceptance: volume bound fails)
+In hindsight, a wider menu with selective daily profiles admits feasible
+allocations that save 12.33\% (cell~a) and 14.79\% (cell~b) against
+Autopilot-style under pooled point constraints, with upper bounds of
+12.56\% and 14.95\%. E-class's own five-choice menu is bounded at 6.67\%
+and 5.56\%.
+% source: .state/analysis/gapdecomp/ceiling/ceilings-wide.json and b/ceilings-wide.json ("+resize" entries: S1xS2 wide saving and dual_bound; S0 (five) dual_bound)
+These allocations use the outcome week. A bounded issue-time selector
+built to approach them did not clear its predeclared advancement rule
+(Section~\ref{sec:development}).
 
-The confirmatory test was set before the confirmatory data were opened.
-It asks whether E-class reserves at least 10\% less CPU than
-Autopilot-style, with a 95\% interval above zero and no more shortfall
-frequency, shortfall volume or changes than three fixed bounds allow.
+\paragraph{Confirmatory test.} The confirmatory test asks whether
+E-class's reduction in reservation against Autopilot-style has a point
+estimate of at least 10\%, with a positive lower interval endpoint, and
+keeps shortfall frequency, shortfall volume and
+resizes within three fixed bounds.
 % source: research/design/amendment-autopilot-primary.md#success-criteria-replace-2-success-e-versus-p-for-the-primary-test
-The development results predict that it will not pass. We keep it as the
-primary test because 10\% is the smallest saving over a production
-recommender we consider worth claiming, and we report its outcome
-whatever it is.
+The method, comparators, test, evaluator and development record will be
+committed and hashed in a dated freeze before cells d--h are opened, and
+the outcome will be reported whatever it is: \pending{}. Ten percent is
+the smallest saving over the weekly baseline that we set out to claim;
+the development results make a pass unlikely.
 
-This paper contributes:
+\paragraph{Contributions.}
 \begin{itemize}
-\item a paired weekly replay protocol for CPU rightsizing on Borg, with
-named comparators, three harm bounds, and a test order, evaluator and
-code frozen and hashed before five sealed cells are opened
-(Sections~\ref{sec:method}--\ref{sec:design});
-\item a dated development record that separates the saving of a weekly
-update over Request from the gain over Autopilot-style, measures how
-much hindsight could add, and reports a failed attempt to predict it
-(Section~\ref{sec:development});
-\item the confirmatory result on cells d--h: \pending{}
-(Section~\ref{sec:results}).
+\item An audited weekly replay and exposure-accounting method for CPU
+rightsizing on Borg: request reconstruction, usage joins, paired
+eligibility and four outcome measures on the same observed instance-time
+(Sections~\ref{sec:method}--\ref{sec:design}).
+\item A held-out estimate of the saving of the locked E-class rule,
+which reads one closed job report, relative to a weekly Autopilot-style
+baseline on five sealed cells, with
+the savings of both weekly rules against the carried-forward request
+reported beside their harms: \pending{} (Section~\ref{sec:results}).
+\item A menu-by-menu hindsight analysis on development cells that
+separates feasible allocations from upper bounds and shows that the
+remaining opportunity is concentrated in daily profiles and a few large
+jobs (Section~\ref{sec:ceilings}).
 \end{itemize}
