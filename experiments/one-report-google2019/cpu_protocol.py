@@ -695,15 +695,30 @@ OPENING_DIGESTS = {"verification", "freeze_sha256", "revision", "parts", "receip
                    "stage_log_sha256", "evidence_commit", "review_commit"}
 
 
+def opening_log_digest():
+    """The stage log as it stood when the campaign opened: every line before the first d-h entry (no fit stage runs
+    once the fit is reduced, and no evaluation before the campaign opens). None without a log."""
+    if not STAGE_LOG.exists():
+        return None
+    prefix = []
+    for line in STAGE_LOG.read_bytes().splitlines(keepends=True):
+        if json.loads(line)["cell"] in EVAL_CELLS:
+            break
+        prefix.append(line)
+    return sha256(b"".join(prefix)).hexdigest()
+
+
 def opening_digests(summary, campaign, campaign_sha256):
     """staged-digests.json: the local verify-staged summary taken when the campaign opened (ops/cpu-confirm.sh open).
-    Its freeze, campaign, fit and b-c part digests and receipts must be the campaign's, with no evaluation part."""
+    Its freeze, campaign, fit and b-c part digests and receipts must be the campaign's, with no evaluation part, and
+    its stage-log digest that of the log's opening prefix (opening_log_digest)."""
     envelope = read(FREEZE)
     expected = dict(verification="local", freeze_sha256=envelope["sha256"],
                     revision=envelope["record"]["chains"]["cpu"]["revision"], parts=campaign["development_parts"],
                     receipts=campaign["development_receipts"], fit_sha256=campaign["fit_sha256"],
                     campaign_sha256=campaign_sha256, evidence_commit=campaign["evidence_commit"],
                     review_commit=campaign["review_commit"])
+    expected["stage_log_sha256"] = opening_log_digest()
     if not isinstance(summary, dict) or set(summary) != OPENING_DIGESTS:
         raise ValueError("the committed staged-digests.json has an unexpected layout")
     wrong = sorted(k for k, v in expected.items() if summary[k] != v)
@@ -1276,10 +1291,14 @@ class RecordsUnpickler(__import__("pickle").Unpickler):
         return super().find_class("run" if module == "__main__" else module, name)
 
 
+FINAL_FILES = {"decisions.json", "cpu/ledger.ndjson", "cpu/issues.ndjson", "cpu/closes.ndjson", "cpu/diagnostics.json",
+               "cpu/development.json", "cpu/summary.json", "cpu/report.md", "cpu/protocol.json"}   # besides confirmation.json
+
+
 def verify_confirmation(campaign_commit):
     """The published results/confirmation for this committed campaign: the campaign evidence, the freeze and campaign
     digests, the fit, all seven sealed part digests, and every file hash in the final seal (no file missing, added or
-    changed). finalize's last step and `verify-final` (ops/cpu-confirm.sh finalize, for an existing result too) both
+    changed; the file set is the finalizer's own, FINAL_FILES, independent of the seal's list). finalize's last step and `verify-final` (ops/cpu-confirm.sh finalize, for an existing result too) both
     run it. Returns the digest of confirmation.json."""
     freeze_digest = verify_staged()
     committed = campaign_evidence(campaign_commit)
@@ -1299,7 +1318,12 @@ def verify_confirmation(campaign_commit):
     found = list(CONFIRMATION.rglob("*"))
     if any(q.is_symlink() for q in found):
         raise ValueError("results/confirmation holds a symbolic link")
-    if record.get("files") != protocol.hashes(CONFIRMATION, [q for q in found if q.is_file() and q != seal]):
+    published = [q for q in found if q.is_file() and q != seal]
+    names = {str(q.relative_to(CONFIRMATION)) for q in published}
+    if names != FINAL_FILES or set(record.get("files") or {}) != FINAL_FILES:   # the finalizer's set, not the seal's
+        missing, extra = sorted(FINAL_FILES - names), sorted(names - FINAL_FILES)
+        raise ValueError(f"results/confirmation does not hold the finalizer's files: missing {missing}, extra {extra}")
+    if record.get("files") != protocol.hashes(CONFIRMATION, published):
         raise ValueError("results/confirmation differs from the file hashes in its final seal")
     return digest(seal)
 

@@ -795,7 +795,8 @@ class ProtocolTest(unittest.TestCase):
                               for key,value in (("verification","committed"),("freeze_sha256",nothing),
                                                 ("campaign_sha256",nothing),("fit_sha256",nothing),
                                                 ("parts",dict(json.loads(summary)["parts"],b=nothing)),
-                                                ("receipts",dict(json.loads(summary)["receipts"],c=nothing)))),
+                                                ("receipts",dict(json.loads(summary)["receipts"],c=nothing)),
+                                                ("stage_log_sha256",nothing))),
                             (commit(REVIEW,{**added,f"{P}/campaign.json.sha256":b"x  campaign.json\n"}),"checksum differs"),
                             (commit(REVIEW,{**added,f"{P}/campaign.json":campaign_file.read_bytes()+b" "}),
                              "live campaign.json differs from the committed campaign")):
@@ -932,8 +933,19 @@ class ProtocolTest(unittest.TestCase):
         cpu("verify-final","--campaign-evidence",CE,error="differs from the file hashes in its final seal")
         report.write_bytes(before)
         (out/"extra.txt").write_text("x\n")
-        cpu("verify-final","--campaign-evidence",CE,error="differs from the file hashes in its final seal")
+        cpu("verify-final","--campaign-evidence",CE,error="does not hold the finalizer's files: missing [], extra ['extra.txt']")
         (out/"extra.txt").unlink()
+        # A file removed together with its entry in the seal (codex review8): the finalizer's file set still binds.
+        seal_file = out/"confirmation.json"
+        seal_bytes = seal_file.read_bytes()
+        decisions_bytes = (out/"decisions.json").read_bytes()
+        seal = json.loads(seal_bytes)
+        del seal["files"]["decisions.json"]
+        (out/"decisions.json").unlink()
+        seal_file.write_text(json.dumps(seal))
+        cpu("verify-final","--campaign-evidence",CE,error="does not hold the finalizer's files: missing ['decisions.json']")
+        seal_file.write_bytes(seal_bytes)
+        (out/"decisions.json").write_bytes(decisions_bytes)
         cpu("verify-final","--campaign-evidence",CE)
         for name in ("decisions.json","cpu/ledger.ndjson","cpu/issues.ndjson","cpu/closes.ndjson",
                      "cpu/diagnostics.json","cpu/development.json","cpu/report.md"):

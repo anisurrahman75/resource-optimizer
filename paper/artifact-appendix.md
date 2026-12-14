@@ -188,7 +188,8 @@ export DUCKDB=$S/bin/duckdb ONE_REPORT_RESOURCE=cpu PYTHONDONTWRITEBYTECODE=1
    commit is `CAMPAIGN_EVID`. Every later step takes `CAMPAIGN_EVID` and passes it as `--campaign-evidence`.
    `cpu_protocol.py` checks that the commit's `campaign.json` is the live one, and that file's SHA-256 is the
    committed campaign digest bound by every stage. It also checks that the committed summary's freeze, campaign,
-   fit and b–c part digests are the campaign's. Once any evaluation attempt exists, `verify-staged` requires
+   fit and b–c part digests are the campaign's, and that its stage-log digest is that of the log up to the first d–h
+   entry. Once any evaluation attempt exists, `verify-staged` requires
    `--campaign-evidence`.
 8. **Held-out cells, d to h in order, one at a time.**
    - Run `bash "$E/ops/cpu-confirm.sh" prepare CELL CAMPAIGN_EVID`. Before anything else, it checks the committed
@@ -206,7 +207,8 @@ export DUCKDB=$S/bin/duckdb ONE_REPORT_RESOURCE=cpu PYTHONDONTWRITEBYTECODE=1
    `results/confirmation/` with `decisions.json`, `confirmation.json` and `cpu/{ledger,issues,closes}.ndjson`. It
    runs the amended evaluator once. The wrapper reports success only if
    `cpu_protocol.py verify-final --campaign-evidence CAMPAIGN_EVID` passes. That check covers the committed campaign,
-   the freeze and campaign digests, all seven part digests and every file hash in `confirmation.json`. The same
+   the freeze and campaign digests, all seven part digests, the finalizer's fixed set of output files, and every file
+   hash in `confirmation.json`. The same
    check decides whether an existing `results/confirmation/` is complete. This covers a rerun and a crash after
    publication.
 10. **Figures and paper.** Run `make -C paper sidecar`, then `make -C paper release`.
